@@ -8,7 +8,6 @@ var touch_shoot := false
 var touch_jump := false
 var touch_dash := false
 var touch_lock := false
-var touch_revive := false
 var pulse_jump := false
 var pulse_dash := false
 var pulse_switch := false
@@ -64,8 +63,6 @@ func _bind() -> void:
 	# No Ctrl here: Ctrl+W closes the browser tab while running and aiming up.
 	_key("switch_weapon", KEY_I)
 	_key("switch_weapon", KEY_Q)
-	_key("revive", KEY_E)
-	_key("revive", KEY_F)
 	_key("pause", KEY_ESCAPE)
 	_key("pause", KEY_P)
 	_key("confirm", KEY_ENTER)
@@ -79,7 +76,6 @@ func _bind() -> void:
 	_joy_btn("switch_weapon", JOY_BUTTON_Y)
 	_joy_btn("pause", JOY_BUTTON_START)
 	_joy_btn("confirm", JOY_BUTTON_A)
-	_joy_btn("revive", JOY_BUTTON_BACK)
 	_joy_btn("move_up", JOY_BUTTON_DPAD_UP)
 	_joy_btn("move_down", JOY_BUTTON_DPAD_DOWN)
 	_joy_btn("move_left", JOY_BUTTON_DPAD_LEFT)
@@ -152,8 +148,6 @@ func held(action: String) -> bool:
 			return touch_dash
 		"lock_aim":
 			return touch_lock
-		"revive":
-			return touch_revive
 	return false
 
 func end_frame() -> void:

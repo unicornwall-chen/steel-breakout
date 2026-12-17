@@ -47,5 +47,7 @@ func _load_stage() -> void:
 
 func _clear_stage() -> void:
 	if stage and is_instance_valid(stage):
+		# Out of the tree at once, so late messages never reach the old stage.
+		remove_child(stage)
 		stage.queue_free()
 	stage = null

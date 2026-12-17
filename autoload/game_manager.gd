@@ -53,7 +53,7 @@ func diff() -> Dictionary:
 	return DIFF[clampi(difficulty, 0, 2)]
 
 func player_count() -> int:
-	return maxi(1, NetworkManager.player_ids().size() if playing else chars.size())
+	return maxi(1, chars.size())
 
 func enemy_mul() -> float:
 	return float(diff().hp) * float(P_ENEMY.get(maxi(1, chars.size()), 1.0))
@@ -93,15 +93,20 @@ func start_solo(stage: int, practice_mode: bool) -> void:
 	AudioManager.unlock()
 	go("play")
 
-func begin_online(stage: int, diff_id: int, char_map: Dictionary) -> void:
-	difficulty = clampi(diff_id, 0, 2)
-	chars = char_map
-	if chars.is_empty():
-		chars = {multiplayer.get_unique_id(): selected_char}
-	practice = stage != 1
-	campaign = stage == 1
-	stage_index = stage
-	_fresh_run()
+## Everyone in the room runs this with the same data.
+func begin_online(d: Dictionary) -> void:
+	difficulty = clampi(int(d.diff), 0, 2)
+	chars = (d.chars as Dictionary).duplicate()
+	practice = false
+	campaign = true
+	stage_index = clampi(int(d.stage), 1, 10)
+	if bool(d.fresh):
+		_fresh_run()
+	else:
+		stage_time = 0.0
+		escape = false
+		playing = true
+	notice = ""
 	demo_boss = false
 	demo_combat = false
 	demo_damage = false
@@ -109,6 +114,39 @@ func begin_online(stage: int, diff_id: int, char_map: Dictionary) -> void:
 	launch_id += 1
 	AudioManager.unlock()
 	go("play")
+	_push_hud()
+
+## The host moved everyone on: paused, stage clear, game over, back to the room.
+func net_mode(next: String, data: Dictionary) -> void:
+	if next == "pause":
+		if mode == "play":
+			go("pause")
+		return
+	if next == "play":
+		if mode == "pause":
+			go("play")
+		return
+	if next != "lobby" and not playing:
+		return
+	if data.has("hud"):
+		take_hud(data.hud)
+		pending_rank = str(data.rank)
+	if bool(data.get("won", false)):
+		SaveData.mark_clear(stage_index, score)
+	playing = false
+	go(next)
+
+func hud_pack() -> Array:
+	return [score, combo, lives, revives, hits, deaths]
+
+func take_hud(v: Array) -> void:
+	score = int(v[0])
+	combo = int(v[1])
+	lives = int(v[2])
+	revives = int(v[3])
+	hits = int(v[4])
+	deaths = int(v[5])
+	hud_changed.emit()
 
 func _fresh_run() -> void:
 	var d := diff()
@@ -128,6 +166,9 @@ func next_stage() -> void:
 	if stage_index >= 10:
 		go("ending")
 		return
+	if NetworkManager.in_room:
+		NetworkManager.launch(stage_index + 1, false)
+		return
 	stage_index += 1
 	stage_time = 0.0
 	escape = false
@@ -135,6 +176,9 @@ func next_stage() -> void:
 	go("play")
 
 func retry() -> void:
+	if NetworkManager.in_room:
+		NetworkManager.launch(stage_index, true)
+		return
 	_fresh_run()
 	launch_id += 1
 	go("play")
@@ -143,11 +187,8 @@ func abort_to_lobby(text: String) -> void:
 	playing = false
 	get_tree().paused = false
 	notice = text
-	go("lobby" if NetworkManager.in_room else "title")
+	go("lobby")
 
-func drop_peer(id: int) -> void:
-	chars.erase(id)
-	hud_changed.emit()
 
 func add_score(v: int) -> void:
 	if not NetworkManager.is_host():
@@ -219,32 +260,20 @@ func rank_name(r: String) -> String:
 func on_cleared() -> void:
 	pending_rank = rank()
 	SaveData.mark_clear(stage_index, score)
+	_finish("ending" if stage_index >= 10 and not practice else "clear", true)
+
+func _finish(next: String, won: bool) -> void:
 	playing = false
-	if stage_index >= 10 and not practice:
-		go("ending")
-	else:
-		go("clear")
+	NetworkManager.share_mode(next, {"hud": hud_pack(), "rank": pending_rank, "won": won})
+	go(next)
 
 func on_game_over() -> void:
 	pending_rank = rank()
-	playing = false
-	go("over")
+	_finish("over", false)
 
 func _push_hud() -> void:
-	rpc("rpc_hud", score, combo, lives, revives, hits, deaths)
-
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_hud(sc: int, cb: int, lv: int, rv: int, ht: int, dt: int) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != 1:
-		return
-	score = sc
-	combo = cb
-	lives = lv
-	revives = rv
-	hits = ht
-	deaths = dt
 	hud_changed.emit()
+	NetworkManager.push_hud()
 
 func _read_launch() -> void:
 	var q := ""
@@ -263,7 +292,8 @@ func _read_launch() -> void:
 	var select_jump := q.find("select=1") >= 0
 	var boss_jump := q.find("boss=1") >= 0 or q.find("demo=boss") >= 0 or q.find("telegraph=1") >= 0
 	var play_jump := q.find("demo=play") >= 0 or q.find("stage=") >= 0 or q.find("combat=1") >= 0
-	var lobby_jump := NetworkManager.ENABLED and q.find("demo=lobby") >= 0 and not boss_jump and not play_jump
+	var room := _query_room(q)
+	var lobby_jump := room != "" and not boss_jump and not play_jump
 	if not select_jump and not boss_jump and not play_jump and not lobby_jump:
 		mode = "intro"
 	if q.find("combat=1") >= 0:
@@ -272,7 +302,8 @@ func _read_launch() -> void:
 		call_deferred("go", "character")
 		return
 	if lobby_jump:
-		call_deferred("_demo_lobby")
+		mode = "lobby"
+		call_deferred("_join_link", room)
 	elif boss_jump:
 		demo_boss = true
 		_auto_stage(q)
@@ -308,9 +339,17 @@ func _query_hero(q: String) -> int:
 		return 0
 	return int(ch)
 
-func _demo_lobby() -> void:
+## Opened from a teammate's link: ...?room=1234
+func _query_room(q: String) -> String:
+	var at := q.find("room=")
+	if at < 0:
+		return ""
+	var num := q.substr(at + 5, 4)
+	return num if num.length() == 4 and num.is_valid_int() else ""
+
+func _join_link(room: String) -> void:
 	go("lobby")
-	NetworkManager.host_online()
+	NetworkManager.join_online(room)
 
 func _kick_demo() -> void:
 	start_solo(stage_index, true)

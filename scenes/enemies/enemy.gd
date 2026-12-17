@@ -32,6 +32,7 @@ var pace := 0.0
 var gone := 0.0
 var chest := Vector2(230, 240)
 var muzzle_px := Vector2(8, 118)
+var net_at := Vector2.INF
 var feet_y := 508.0
 const AAA_BUNKER: Texture2D = preload("res://assets/aaa/enemy_bunker.png")
 const AAA_SNIPER: Texture2D = preload("res://assets/aaa/enemy_sniper.png")
@@ -199,6 +200,19 @@ func host_tick(stage, delta: float, players: Array) -> void:
 					stage.spawn_shot(_muzzle(), Vector2.from_angle(ang2) * 250.0, 1.2, false, false, false, 0.0, Color(1, 0.72, 0.35))
 	if kind != "drone":
 		global_position.y = home.y
+
+## On a guest's phone the host decides; this only follows along and faces the nearest player.
+func guest_tick(stage, delta: float, players: Array) -> void:
+	clock += delta
+	frame += delta
+	stage_ref = stage
+	if net_at != Vector2.INF:
+		global_position = net_at if global_position.distance_to(net_at) > 120.0 else global_position.lerp(net_at, clampf(delta * 10.0, 0.0, 1.0))
+	var target = _nearest(players)
+	active = target != null and global_position.distance_to(target.global_position) < 760.0
+	if active:
+		facing = -1 if target.global_position.x < global_position.x else 1
+		aim_dir = _aim(target)
 
 ## Step towards the target, but not off a ledge or into a wall.
 func _walk(stage, step: float) -> void:

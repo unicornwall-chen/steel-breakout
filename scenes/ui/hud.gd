@@ -37,9 +37,59 @@ func _draw() -> void:
 		_boss_bar(stage.boss, font, s)
 	if stage and stage.escape_t >= 0.0:
 		_center(font, s, "撤離　%d" % int(ceil(stage.escape_t)), 40, Color(1, 0.55, 0.32), 150)
+	_team(font)
 	draw_set_transform(-position, 0.0, Vector2.ONE)
 	_vignette(get_viewport_rect().size)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+const TEAM: Array[Color] = [Color(0.5, 0.78, 1), Color(1, 0.45, 0.38), Color(0.5, 0.95, 0.6), Color(1, 0.8, 0.4)]
+
+## Name tags over teammates, an arrow at the edge when they are off-screen, and the rescue countdown.
+func _team(font: Font) -> void:
+	if stage == null or not NetworkManager.in_room:
+		return
+	var view := get_viewport_rect().size
+	if stage.waiting:
+		_center(font, size, "等待隊友準備…", 44, Color(1, 0.85, 0.5), view.y * 0.46)
+	if stage.toast_t > 0.0:
+		_center(font, size, stage.toast, 54, Color(1, 0.85, 0.5, clampf(stage.toast_t, 0.0, 1.0)), 270)
+	var zoom: Vector2 = stage.cam.zoom
+	for p in stage.players:
+		if not is_instance_valid(p):
+			continue
+		var tint: Color = TEAM[clampi(int(p.char_id), 0, 3)]
+		var at: Vector2 = (p.global_position + Vector2(0, -56) - stage.cam.get_screen_center_position()) * zoom + view * 0.5 - position
+		if p.is_local():
+			if p.armor_tier == 2 and not p.out:
+				_center(font, size, "倒下了！等隊友來救　%d" % int(ceil(12.0 - p.down_t)), 44, Color(1, 0.5, 0.4), view.y * 0.4)
+				_rescue(at, p)
+			elif p.out:
+				_center(font, size, "觀戰中" if p.respawn_timer <= 0.0 else "準備重返戰場…", 38, Color(1, 0.8, 0.6), view.y * 0.4)
+			continue
+		if p.out:
+			continue
+		var text := str(StageCatalog.character(p.char_id).code)
+		if p.armor_tier == 2:
+			text = "救我！ %d" % int(ceil(12.0 - p.down_t))
+			tint = Color(1, 0.45, 0.35)
+		elif NetworkManager.is_away(int(p.peer_id)) or (int(p.peer_id) != 1 and not NetworkManager.is_host() and NetworkManager.is_away(1)):
+			text += "（離開畫面）"
+		var off := at.x < 30.0 or at.x > size.x - 30.0
+		if off:
+			var right := at.x > size.x * 0.5
+			at = Vector2(size.x - 60.0 if right else 60.0, clampf(at.y, 340.0, view.y - 330.0))
+			var d := 1.0 if right else -1.0
+			draw_colored_polygon(PackedVector2Array([at + Vector2(34 * d, 0), at + Vector2(4 * d, -22), at + Vector2(4 * d, 22)]), tint)
+			var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x
+			_text(font, Vector2(at.x - w - 12.0 if right else at.x + 12.0, at.y + 10.0), text, 38, tint)
+		else:
+			var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x
+			_text(font, Vector2(at.x - w * 0.5, at.y), text, 38, tint)
+			_rescue(at + Vector2(0, 14), p)
+
+func _rescue(at: Vector2, p) -> void:
+	if p.armor_tier == 2 and float(p.revive_p) > 0.02:
+		_bar(Rect2(at.x - 60, at.y, 120, 14), clampf(float(p.revive_p) / stage.REVIVE_TIME, 0.0, 1.0), Color(0.45, 1, 0.6))
 
 func _vignette(s: Vector2) -> void:
 	if stage == null:

@@ -2,8 +2,6 @@ extends CanvasLayer
 
 var root: Control
 var status_label: Label
-var join_buf := ""
-var manual_buf := ""
 var end_step := 0
 var page := "title"
 
@@ -17,7 +15,9 @@ func _ready() -> void:
 	layer = 40
 	_apply_font()
 	GameManager.mode_changed.connect(_on_mode)
-	NetworkManager.lobby_changed.connect(func(): _on_mode(GameManager.mode))
+	NetworkManager.lobby_changed.connect(func():
+		if GameManager.mode == "lobby":
+			_on_mode("lobby"))
 	_on_mode(GameManager.mode)
 
 func _apply_font() -> void:
@@ -25,6 +25,10 @@ func _apply_font() -> void:
 	if not ResourceLoader.exists(path):
 		return
 	var font: Font = load(path)
+	# Characters the small main font lacks.
+	var more := "res://assets/fonts/GameFontMore.otf"
+	if ResourceLoader.exists(more):
+		font.fallbacks = [load(more)]
 	var theme := Theme.new()
 	theme.default_font = font
 	theme.default_font_size = 16
@@ -37,11 +41,17 @@ func _process(_delta: float) -> void:
 	# One place decides both directions, so a single press can't resume and pause again.
 	if InputConfig.pressed("pause"):
 		if GameManager.mode == "pause":
-			GameManager.go("play")
+			_pause_all("play")
 		elif GameManager.mode == "play":
 			var st = get_tree().get_first_node_in_group("stage_root")
 			if st != null and not st.locked and not st.finished:
-				GameManager.go("pause")
+				_pause_all("pause")
+
+## In co-op the whole team pauses and resumes together.
+func _pause_all(next: String) -> void:
+	if not NetworkManager.in_room or NetworkManager.is_host():
+		GameManager.go(next)
+	NetworkManager.share_mode(next)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey:
@@ -70,7 +80,7 @@ func _on_mode(mode: String) -> void:
 		return
 	if mode == "play":
 		return
-	if mode == "title" or mode == "character" or mode == "difficulty" or mode == "stages" or mode == "lobby" or mode == "manual" or mode == "settings" or mode == "help" or mode == "credits":
+	if mode == "title" or mode == "character" or mode == "difficulty" or mode == "stages" or mode == "lobby" or mode == "settings" or mode == "help" or mode == "credits":
 		AudioManager.play_music("mus_title")
 		if prev != mode and prev != "intro":
 			AudioManager.play_sfx("sfx_ui_move")
@@ -88,6 +98,12 @@ func _on_mode(mode: String) -> void:
 	bg.color = Color(INK.r, INK.g, INK.b, 0.72 if mode == "pause" else 1.0)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(bg)
+	if mode == "lobby":
+		var room := preload("res://scenes/ui/lobby.gd").new()
+		room.shell = self
+		root.add_child(room)
+		room.build()
+		return
 	var box := _column()
 	root.add_child(box)
 	match mode:
@@ -99,10 +115,6 @@ func _on_mode(mode: String) -> void:
 			_character(box)
 		"stages":
 			_stages(box)
-		"lobby":
-			_lobby(box)
-		"manual":
-			_manual(box)
 		"settings":
 			_settings(box)
 		"help":
@@ -154,10 +166,9 @@ func _title_screen() -> void:
 	root.add_child(box)
 	if GameManager.notice != "":
 		_label(box, GameManager.notice, 16, Color(1, 0.7, 0.45))
-	_button(box, "單人出擊", func(): GameManager.go("difficulty"))
-	if NetworkManager.ENABLED:
-		_button(box, "多人連線", func(): GameManager.go("lobby"))
 	var grid := _grid(box)
+	_button(grid, "單人出擊", func(): GameManager.go("difficulty"))
+	_button(grid, "多人連線", func(): GameManager.go("lobby"))
 	_button(grid, "關卡選擇", func(): GameManager.go("stages"))
 	_button(grid, "操作說明", func(): GameManager.go("help"))
 	_button(grid, "設定", func(): GameManager.go("settings"))
@@ -186,14 +197,8 @@ func _difficulty(box: Control) -> void:
 			GameManager.difficulty = n
 			GameManager.go("character")
 		)
-		_label(col, _solo_text(str(d.blurb)), 12, LINE)
+		_label(col, str(d.blurb), 12, LINE)
 	_button(col, "返回", func(): GameManager.go("title"))
-
-## Drop the co-op wording while co-op is hidden.
-func _solo_text(text: String) -> String:
-	if NetworkManager.ENABLED:
-		return text
-	return text.replace("可隊友救援。", "").replace("沒有共用續關，只能隊友救援。", "沒有續關。").replace("共用續關", "續關")
 
 func _character(box: Control) -> void:
 	box.visible = false
@@ -302,111 +307,6 @@ func _stages(box: Control) -> void:
 		)
 	_button(col, "返回", func(): GameManager.go("title"))
 
-func _lobby(box: Control) -> void:
-	var col := _inner(box)
-	_label(col, "多人連線", 28, AMBER)
-	status_label = _label(col, NetworkManager.status, 13, LINE)
-	if not NetworkManager.in_room:
-		_button(col, "建立房間", func(): NetworkManager.host_online())
-		var join_row := HBoxContainer.new()
-		col.add_child(join_row)
-		var edit := LineEdit.new()
-		edit.placeholder_text = "四位數房號"
-		edit.text = join_buf
-		edit.custom_minimum_size = Vector2(180, 36)
-		edit.max_length = 4
-		edit.text_changed.connect(func(t): join_buf = t)
-		join_row.add_child(edit)
-		_button(join_row, "加入房間", func(): NetworkManager.join_online(join_buf))
-		_button(col, "手動配對", func(): GameManager.go("manual"))
-		_button(col, "返回", func(): GameManager.go("title"))
-		return
-	_label(col, "房間　%s" % NetworkManager.code, 28, AMBER)
-	_button(col, "複製房號", func(): _copy(NetworkManager.code))
-	_label(col, "難度　%s　　關卡　第 %d 關" % [GameManager.DIFF[NetworkManager.diff_pick].name, NetworkManager.stage_pick], 14, PAPER)
-	if NetworkManager.is_host():
-		var row := HBoxContainer.new()
-		col.add_child(row)
-		_button(row, "難度", func():
-			NetworkManager.set_diff((NetworkManager.diff_pick + 1) % 3)
-		)
-		_button(row, "上一關", func(): NetworkManager.set_stage(maxi(1, NetworkManager.stage_pick - 1)))
-		_button(row, "下一關", func(): NetworkManager.set_stage(mini(10, NetworkManager.stage_pick + 1)))
-	for pid in NetworkManager.player_ids():
-		var info: Dictionary = NetworkManager.players.get(pid, {})
-		var ready := "就緒" if bool(info.get("ready", false)) else "準備中"
-		if int(pid) == 1:
-			ready = "主機"
-		_label(col, "%s　%s　%s" % [info.get("name", "幹員"), ready, "你" if int(pid) == multiplayer.get_unique_id() else ""], 14, PAPER)
-	_label(col, "選擇幹員", 16, AMBER)
-	var chars := HBoxContainer.new()
-	chars.add_theme_constant_override("separation", 10)
-	chars.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_child(chars)
-	var arts := [
-		["res://assets/aaa/hero_portrait.png", "res://assets/aaa/hero_marcus.png"],
-		["res://assets/aaa/portrait_rex.png", "res://assets/aaa/hero_rex.png"],
-		["res://assets/aaa/portrait_elena.png", "res://assets/aaa/hero_elena.png"],
-		["res://assets/aaa/portrait_leo.png", "res://assets/aaa/hero_leo.png"],
-	]
-	for c in StageCatalog.CHARACTERS:
-		var id := int(c.id)
-		var card := VBoxContainer.new()
-		card.custom_minimum_size = Vector2(170, 0)
-		var face := TextureRect.new()
-		face.texture = load(arts[id][0])
-		face.custom_minimum_size = Vector2(96, 96)
-		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		card.add_child(face)
-		var body := TextureRect.new()
-		body.texture = load(arts[id][1])
-		body.custom_minimum_size = Vector2(150, 180)
-		body.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		body.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		card.add_child(body)
-		var picked := id == NetworkManager.my_char
-		_button(card, "%s　%s" % [c.code, c.name], func(): NetworkManager.set_char(id))
-		if picked:
-			card.modulate = Color(1, 0.92, 0.7)
-		chars.add_child(card)
-	if not NetworkManager.is_host():
-		_button(col, "就緒", func():
-			var me: Dictionary = NetworkManager.players.get(multiplayer.get_unique_id(), {})
-			NetworkManager.set_ready(not bool(me.get("ready", false)))
-		)
-	else:
-		_button(col, "開始任務", func(): NetworkManager.request_start())
-	_button(col, "離開房間", func():
-		NetworkManager.leave_room()
-		GameManager.go("title")
-	)
-
-func _manual(box: Control) -> void:
-	var col := _inner(box)
-	_label(col, "手動配對", 26, AMBER)
-	_label(col, "若自動房號失敗，交換連線碼即可。不需要帳號。", 13, LINE)
-	status_label = _label(col, NetworkManager.status, 13, PAPER)
-	if NetworkManager.manual_hint != "":
-		_label(col, NetworkManager.manual_hint, 12, LINE)
-	var edit := TextEdit.new()
-	edit.custom_minimum_size = Vector2(520, 90)
-	edit.placeholder_text = "貼上對方的連線碼"
-	edit.text = manual_buf
-	edit.text_changed.connect(func(): manual_buf = edit.text)
-	col.add_child(edit)
-	if not NetworkManager.in_room:
-		_button(col, "我當主機", func(): NetworkManager.start_manual_host())
-	_button(col, "產生連線碼", func():
-		if NetworkManager.is_host():
-			NetworkManager.manual_make_offer()
-		else:
-			NetworkManager.manual_take_offer(manual_buf)
-	)
-	_button(col, "複製連線碼", func(): _copy(NetworkManager.manual_text))
-	_button(col, "套用回應碼", func(): NetworkManager.manual_take_answer(manual_buf))
-	_button(col, "返回大廳", func(): GameManager.go("lobby"))
-
 func _settings(box: Control) -> void:
 	var outer := _inner(box)
 	_label(outer, "設定", 28, AMBER)
@@ -458,14 +358,11 @@ func _help(box: Control) -> void:
 		"鎖定瞄準　按住 Shift 或 L1，人停住並八向瞄準",
 		"戰術推進　L、手把 B / R1　　1.5 秒冷卻，開場短暫無敵",
 		"切換武器　I、Q、手把 Y",
-		"救援隊友　靠近後按住 E、F 約 2 秒",
+		"救援隊友　站到倒下的隊友身邊約 2 秒",
 		"暫停　Esc、P、手把 Start、手機下方中央的暫停鍵",
 		"手機請橫向。左側搖桿，右下角按鍵：",
 	]
 	for line in lines:
-		if not NetworkManager.ENABLED:
-			if line.begins_with("救援隊友"):
-				continue
 		_label(col, line, 13, PAPER)
 	col.add_child(preload("res://scenes/ui/touch_legend.gd").new())
 	_button(col, "返回", func(): GameManager.go("title"))
@@ -484,15 +381,47 @@ func _credits(box: Control) -> void:
 		_label(col, line, 14, PAPER)
 	_button(col, "返回", func(): GameManager.go("title"))
 
+## Buttons under a result screen. In co-op only the host moves the team on.
+func _after(col: Node, main_text: String, main_cb: Callable, again_text: String) -> void:
+	if not NetworkManager.in_room or NetworkManager.is_host():
+		if main_text != "":
+			_button(col, main_text, main_cb)
+		if again_text != "":
+			_button(col, again_text, func(): GameManager.retry())
+	else:
+		_label(col, "等房主選擇下一步…", 14, LINE)
+	if not NetworkManager.in_room:
+		_button(col, "回標題", func(): GameManager.go("title"))
+	elif NetworkManager.is_host():
+		_button(col, "回房間", _to_room)
+	else:
+		_button(col, "離開房間", _quit_room)
+
+func _to_room() -> void:
+	GameManager.playing = false
+	NetworkManager.share_mode("lobby")
+	GameManager.go("lobby")
+
+func _quit_room() -> void:
+	GameManager.playing = false
+	NetworkManager.leave_room()
+	GameManager.go("title")
+
 func _pause(box: Control) -> void:
 	var col := _inner(box)
 	_label(col, "暫停", 28, AMBER)
-	_button(col, "繼續", func(): GameManager.go("play"))
-	_button(col, "重新開始", func(): GameManager.retry())
-	_button(col, "回標題", func():
-		GameManager.playing = false
-		GameManager.go("title")
-	)
+	_button(col, "繼續", func(): _pause_all("play"))
+	if not NetworkManager.in_room:
+		_button(col, "重新開始", func(): GameManager.retry())
+		_button(col, "回標題", func():
+			GameManager.playing = false
+			GameManager.go("title")
+		)
+	elif NetworkManager.is_host():
+		_button(col, "重新開始", func(): GameManager.retry())
+		_button(col, "全隊回房間", _to_room)
+	else:
+		_button(col, "離開房間", _quit_room)
 
 func _clear(box: Control) -> void:
 	var col := _inner(box)
@@ -501,17 +430,13 @@ func _clear(box: Control) -> void:
 	_label(col, str(st.title), 16, PAPER)
 	_label(col, "評價　%s　%s" % [GameManager.pending_rank, GameManager.rank_name(GameManager.pending_rank)], 18, AMBER)
 	_label(col, "分數　%d" % GameManager.score, 16, PAPER)
-	if GameManager.stage_index < 10:
-		_button(col, "下一關", func(): GameManager.next_stage())
-	_button(col, "再打一次", func(): GameManager.retry())
-	_button(col, "回標題", func(): GameManager.go("title"))
+	_after(col, "下一關" if GameManager.stage_index < 10 else "", func(): GameManager.next_stage(), "再打一次")
 
 func _over(box: Control) -> void:
 	var col := _inner(box)
 	_label(col, "任務失敗", 28, Color(1, 0.45, 0.35))
 	_label(col, "戰線還在。換一批彈匣再來。", 14, PAPER)
-	_button(col, "再試一次", func(): GameManager.retry())
-	_button(col, "回標題", func(): GameManager.go("title"))
+	_after(col, "", Callable(), "再試一次")
 
 func _ending(box: Control) -> void:
 	var col := _inner(box)
@@ -534,7 +459,12 @@ func _ending(box: Control) -> void:
 	else:
 		_button(col, "回到標題", func():
 			end_step = 0
-			GameManager.go("title")
+			if not NetworkManager.in_room:
+				GameManager.go("title")
+			elif NetworkManager.is_host():
+				_to_room()
+			else:
+				GameManager.go("lobby")
 		)
 
 func _inner(box: Control) -> VBoxContainer:
@@ -577,15 +507,6 @@ func _button(parent: Node, text: String, cb: Callable) -> Button:
 	)
 	parent.add_child(b)
 	return b
-
-func _copy(text: String) -> void:
-	if text == "":
-		NetworkManager.status = "目前沒有可複製的內容。"
-		return
-	DisplayServer.clipboard_set(text)
-	if OS.has_feature("web"):
-		JavaScriptBridge.eval("navigator.clipboard&&navigator.clipboard.writeText(%s)" % JSON.stringify(text))
-	NetworkManager.status = "已複製。"
 
 func _quality() -> void:
 	var win := get_window()

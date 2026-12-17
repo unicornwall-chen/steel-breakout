@@ -21,9 +21,12 @@ python3 -m http.server 8080
 
 ## 多人連線
 
-目前暫時隱藏：頭目、過關與斷線同步尚未完成。修好後把 `autoload/network_manager.gd` 的 `ENABLED` 改成 `true`。
+標題 → 多人連線 → 開房間，把連結（`?room=房號`）或 QR 碼給隊友，最多 4 人。也可以輸入 4 位數房號加入。
 
-建立房間會產生 4 位數房號。信令走公開 MQTT over WSS（HiveMQ，失敗時改 EMQX），不需要帳號或 API key。遊戲資料在 WebRTC 連上之後才傳送，只使用 STUN，沒有 TURN。嚴格的 NAT 可能配對失敗；這時用大廳裡的「手動配對」交換連線碼。
+- 配對用 PeerJS 的免費雲端，配對後由 WebRTC 手機直連；`export/net.js` 是膠水層，`autoload/network_manager.gd` 是房間與訊息。
+- 房主（1 號）決定所有命中、敵人與魔王；隊友手機只送自己的位置與開火。關卡同步函式都在 `stage_root.gd` 的 `net_*`。
+- 兩邊版本號不同會拒絕加入，請都重新整理。
+- 桌面版走本機 TCP（連接埠 47124），只供開發測試。
 
 ## 原始碼
 

@@ -42,7 +42,6 @@ func _clear() -> void:
 	InputConfig.touch_jump = false
 	InputConfig.touch_dash = false
 	InputConfig.touch_lock = false
-	InputConfig.touch_revive = false
 
 ## One design pixel. Follows the shorter fit, so the row never crowds a squarer tablet screen.
 func _unit() -> float:
@@ -58,8 +57,6 @@ func _layout() -> Dictionary:
 	var x := s.x - maxf(safe.z, 18.0)
 	var out := {}
 	var row := [["shoot", 40.0], ["jump", 36.0], ["dash", 22.0], ["switch", 18.0], ["lock", 18.0]]
-	if GameManager.chars.size() > 1:
-		row.append(["revive", 19.0])
 	for item in row:
 		var r: float = float(item[1]) * u
 		out[item[0]] = Vector3(x - r, ground - r, r)
@@ -71,7 +68,7 @@ func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 	for d in get_tree().get_nodes_in_group("dialogue"):
-		if d.visible:
+		if d.visible and d.blocking:
 			# Still let go of whatever was held when the conversation opened.
 			if event is InputEventScreenTouch and not event.pressed:
 				_pointer(event.position, false, event.index)
@@ -163,8 +160,6 @@ func _set_button(name: String, down: bool) -> void:
 		"switch":
 			if down:
 				InputConfig.pulse_switch = true
-		"revive":
-			InputConfig.touch_revive = down
 		"pause":
 			if down:
 				InputConfig.pulse_pause = true
@@ -174,14 +169,14 @@ func _draw() -> void:
 		return
 	# Out of the way while someone is talking; touches are ignored then anyway.
 	for d in get_tree().get_nodes_in_group("dialogue"):
-		if d.visible:
+		if d.visible and d.blocking:
 			return
 	var s := get_viewport_rect().size
 	var u := _unit()
 	var rest := Vector2(maxf(safe.x, 18.0) + 42.0 * u, s.y - maxf(safe.w, 10.0) - 36.0 * u)
 	var origin := stick_origin if stick_pointer != -999 else rest
 	ICONS.stick(self, origin, STICK * u, InputConfig.stick)
-	var down := {"shoot": InputConfig.touch_shoot, "jump": InputConfig.touch_jump, "dash": InputConfig.touch_dash, "lock": InputConfig.touch_lock, "revive": InputConfig.touch_revive}
+	var down := {"shoot": InputConfig.touch_shoot, "jump": InputConfig.touch_jump, "dash": InputConfig.touch_dash, "lock": InputConfig.touch_lock}
 	for names in held.values():
 		for n in names:
 			down[n] = true

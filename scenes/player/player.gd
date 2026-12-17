@@ -78,23 +78,18 @@ const HERO_GHOST: Array[Color] = [
 ]
 const HERO_START: Array[int] = [0, 1, 2, 3]
 
-@export var net_x := 0.0
-@export var net_y := 0.0
-@export var net_state := 0
-@export var net_aim := 0
-@export var net_armor := 0
-@export var net_wpn := 0
-@export var net_face := 1
+## Last position heard from the phone that plays this character.
+var net_at := Vector2.ZERO
+## Goes up with every respawn, so positions sent from before it are ignored.
+var epoch := 0
 
 func setup(st: Node, pid: int, cid: int, where: Vector2) -> void:
 	stage = st
 	peer_id = pid
 	char_id = cid
 	name = "Player%d" % pid
-	set_multiplayer_authority(pid)
 	global_position = where
-	net_x = where.x
-	net_y = where.y
+	net_at = where
 	collision_layer = 4
 	collision_mask = 1 + 2
 	motion_mode = MOTION_MODE_GROUNDED
@@ -102,8 +97,6 @@ func setup(st: Node, pid: int, cid: int, where: Vector2) -> void:
 	floor_max_angle = deg_to_rad(50)
 	_build()
 	machine.setup(self)
-	if has_node("MultiplayerSynchronizer"):
-		_setup_sync()
 
 func _build() -> void:
 	if collision == null:
@@ -163,51 +156,35 @@ func _build() -> void:
 		weapon.slots[1] = -1
 		weapon.index = 0
 
-func _setup_sync() -> void:
-	var sync: MultiplayerSynchronizer = $MultiplayerSynchronizer
-	var cfg := SceneReplicationConfig.new()
-	for prop in ["net_x", "net_y", "net_state", "net_aim", "net_armor", "net_wpn", "net_face"]:
-		var path := NodePath(".:%s" % prop)
-		cfg.add_property(path)
-		cfg.property_set_replication_mode(path, SceneReplicationConfig.REPLICATION_MODE_ALWAYS)
-	sync.replication_config = cfg
-	sync.replication_interval = 0.05
-	sync.public_visibility = true
-	sync.set_multiplayer_authority(peer_id)
+
 
 func is_local() -> bool:
-	return is_multiplayer_authority()
+	return peer_id == NetworkManager.my_id
 
 func _physics_process(delta: float) -> void:
-	if is_local():
-		_publish()
-		_visual(delta)
-	else:
-		var target := Vector2(net_x, net_y)
-		if target != Vector2.ZERO:
-			global_position = global_position.lerp(target, clampf(delta * 12.0, 0.0, 1.0))
-		armor_tier = net_armor
-		face = net_face if net_face != 0 else face
-		aim = Vector2.from_angle(float(net_aim) * PI / 4.0)
-		if net_state >= 0 and net_state < STATE_OF.size():
-			anim = STATE_OF[net_state]
-			state_name = anim
-		_visual(delta)
-	if invuln > 0.0 and not is_local():
+	if not is_local():
+		if global_position.distance_to(net_at) > 220.0:
+			global_position = net_at
+		else:
+			global_position = global_position.lerp(net_at, clampf(delta * 14.0, 0.0, 1.0))
 		invuln = maxf(0.0, invuln - delta)
+	_visual(delta)
 	var blink := (invuln > 0.0 or iframes > 0.0) and int(Time.get_ticks_msec() / 90) % 2 == 0
 	modulate.a = 0.62 if blink else 1.0
 
-func _publish() -> void:
-	net_x = global_position.x
-	net_y = global_position.y
-	net_state = STATE_OF.find(state_name)
-	if net_state < 0:
-		net_state = 0
-	net_aim = int(round(aim.angle() / (PI / 4.0))) & 7
-	net_armor = armor_tier
-	net_wpn = weapon.current().wid
-	net_face = face
+func pack_state() -> Array:
+	return [peer_id, epoch, global_position, STATE_OF.find(state_name), STATE_OF.find(anim), aim.angle(), face, weapon.current().wid]
+
+func take_state(a: Array) -> void:
+	if int(a[1]) != epoch or is_local():
+		return
+	net_at = a[2]
+	state_name = STATE_OF[clampi(int(a[3]), 0, STATE_OF.size() - 1)]
+	anim = STATE_OF[clampi(int(a[4]), 0, STATE_OF.size() - 1)]
+	aim = Vector2.from_angle(float(a[5]))
+	face = int(a[6])
+	if state_name == "dash":
+		dash_dir = aim
 
 func refresh_aim() -> void:
 	aim_node.update(self)
@@ -250,8 +227,6 @@ func common(delta: float) -> String:
 			# Aim first, or the first shot after a change of direction goes the old way.
 			refresh_aim()
 			try_shoot()
-	if InputConfig.held("revive") and stage:
-		stage.request_revive(self)
 	return ""
 
 ## Stand still during dialogue: no input, only gravity.
@@ -396,7 +371,6 @@ func spawn_afterimage() -> void:
 func apply_event(tier: int, ev: String) -> void:
 	armor.tier = tier
 	armor_tier = tier
-	net_armor = tier
 	if ev == "break":
 		invuln = 1.0
 		flash_t = 0.16
@@ -429,8 +403,10 @@ func respawn_at(where: Vector2) -> void:
 	invuln = 1.2
 	pending = "idle"
 	iframes = 0.0
-	net_x = where.x
-	net_y = where.y
+	net_at = where
+	epoch += 1
+	down_t = 0.0
+	revive_p = 0.0
 
 func intangible() -> bool:
 	return showcase or invuln > 0.0 or iframes > 0.0 or state_name == "downed" or state_name == "dead" or out
@@ -483,7 +459,7 @@ func _visual(delta: float) -> void:
 	var col := int(frame_t) % count
 	atlas.region = Rect2(col * 96, row * 96, 96, 96)
 	body.flip_h = face < 0
-	var wid: int = int(weapon.current().wid if is_local() else net_wpn)
+	var wid: int = int(weapon.current().wid)
 	gun.texture = GUNS[clampi(wid, 0, 3)]
 	gun.rotation = aim.angle()
 	gun.flip_v = aim.x < 0.0

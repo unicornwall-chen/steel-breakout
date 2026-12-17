@@ -7,6 +7,7 @@ const EYE_Y := 308.0
 const ITEMS := preload("res://scenes/ui/item_icons.gd")
 ## Seconds a player can stay under water before the armour takes a hit.
 const SOAK_MAX := 2.0
+const REVIVE_TIME := 1.6
 
 var info: Dictionary = {}
 var map_w := 16
@@ -80,9 +81,16 @@ var tel_tex: Texture2D
 var exp_tex: Texture2D
 var local_player = null
 var switch_lock := {}
+## Co-op: everyone loads and reads the briefing first, then the stage starts for all at once.
+var waiting := false
+var ready_ids := {}
+var send_t := 0.0
+var toast := ""
+var toast_t := 0.0
 
 func _ready() -> void:
 	add_to_group("stage_root")
+	NetworkManager.net_notice.connect(say)
 	if stage_id <= 0:
 		stage_id = GameManager.stage_index
 	info = StageCatalog.stage(stage_id)
@@ -570,15 +578,52 @@ func _camera() -> void:
 	cam.limit_bottom = map_h * 32
 	cam.position_smoothing_enabled = false
 
+## Run a function here and, in co-op, on every other phone.
+func cast(method: String, args: Array, loose: bool = false) -> void:
+	callv(method, args)
+	NetworkManager.spread(method, args, loose)
+
+func say(text: String) -> void:
+	toast = text
+	toast_t = 3.5
+
 func _open_brief() -> void:
 	locked = true
+	waiting = NetworkManager.in_room
 	var lines: Array = info.brief
-	if lines.is_empty():
+	if not lines.is_empty():
+		dialogue.play(lines, 9.0 if waiting else 0.0)
+		await dialogue.finished
+		if not is_inside_tree():
+			return
+	if waiting:
+		NetworkManager.ask("net_ready", [NetworkManager.my_id])
+	else:
 		locked = false
+
+func net_ready(pid: int) -> void:
+	ready_ids[pid] = true
+	_check_ready()
+
+func _check_ready() -> void:
+	if not waiting or not NetworkManager.is_host():
 		return
-	dialogue.play(lines)
-	await dialogue.finished
+	for pid in GameManager.chars:
+		if not ready_ids.has(int(pid)):
+			return
+	cast("net_go", [])
+
+func net_go() -> void:
+	waiting = false
 	locked = false
+
+func net_gone(pid: int) -> void:
+	GameManager.chars.erase(pid)
+	for p in players.duplicate():
+		if int(p.peer_id) == pid:
+			players.erase(p)
+			p.queue_free()
+	_check_ready()
 
 func _skip_to_fight() -> void:
 	locked = false
@@ -619,8 +664,7 @@ func _skip_to_fight() -> void:
 	items = kept_items
 	for p in players:
 		p.global_position = spot
-		p.net_x = spot.x
-		p.net_y = spot.y
+		p.net_at = spot
 		p.face = 1
 		p.aim = Vector2.RIGHT
 		p.showcase = true
@@ -631,8 +675,7 @@ func _skip_to_boss() -> void:
 		spot = _boss_anchor() + Vector2(-80, 70)
 	for p in players:
 		p.global_position = spot
-		p.net_x = spot.x
-		p.net_y = spot.y
+		p.net_at = spot
 		p.showcase = true
 	_start_boss(true)
 
@@ -652,6 +695,9 @@ func _physics_process(delta: float) -> void:
 	_shots(delta)
 	if NetworkManager.is_host():
 		_host(delta)
+	else:
+		_guest(delta)
+	_send_me(delta)
 	_movers()
 	_local_hazards(delta)
 	if vertical and not boss_started:
@@ -665,10 +711,11 @@ func _physics_process(delta: float) -> void:
 
 ## Solo play stops the world while a conversation is open.
 func _frozen() -> bool:
-	return locked and not NetworkManager.in_room
+	return waiting or (locked and not NetworkManager.in_room)
 
 func _host(delta: float) -> void:
 	_players_host(delta)
+	_revive_all(delta)
 	if not dying:
 		for e in enemies:
 			if is_instance_valid(e) and not e.dead:
@@ -682,11 +729,62 @@ func _host(delta: float) -> void:
 	_combo()
 	_escape(delta)
 	snap_t += delta
-	if snap_t >= 0.12:
+	if snap_t >= 0.1 and NetworkManager.in_room:
 		snap_t = 0.0
 		_broadcast()
 	if boss and boss.phase == 2 and not boss_done and AudioManager.current != str(info.boss_music2):
 		AudioManager.play_music(str(info.boss_music2))
+
+## A guest's phone: follow what the host reports and play the effects locally.
+func _guest(delta: float) -> void:
+	for e in enemies:
+		if is_instance_valid(e) and not e.dead:
+			e.guest_tick(self, delta, players)
+	if boss and boss_started and not boss.dead:
+		boss.guest_tick(delta, players)
+		if boss.phase == 2 and AudioManager.current != str(info.boss_music2):
+			AudioManager.play_music(str(info.boss_music2))
+	elif boss and boss.dead and not boss_done:
+		_on_boss_dead()
+	for v in vents:
+		v.t = maxf(0.0, float(v.t) - delta)
+	for rock in rocks:
+		if rock.falling:
+			rock.pos.y += 280.0 * delta
+	_warn_tick(delta)
+	if stage_id == 6 and local_player:
+		local_player.soak = clampf(local_player.soak + (delta if local_player.global_position.y > water_y + 6.0 else -delta * 3.0), 0.0, SOAK_MAX)
+
+func _send_me(delta: float) -> void:
+	if not NetworkManager.in_room or local_player == null:
+		return
+	send_t -= delta
+	if send_t <= 0.0:
+		send_t = 0.05
+		NetworkManager.spread("net_state", local_player.pack_state(), true)
+
+func net_state(pid: int, ep: int, at: Vector2, st: int, an: int, ang: float, fc: int, wid: int) -> void:
+	for p in players:
+		if int(p.peer_id) == pid:
+			p.take_state([pid, ep, at, st, an, ang, fc, wid])
+
+## Stand next to a fallen teammate to get them back up.
+func _revive_all(delta: float) -> void:
+	for p in players:
+		if p.armor_tier != 2 or p.out:
+			p.revive_p = 0.0
+			continue
+		var near := false
+		for q in players:
+			if q != p and not q.out and q.armor_tier < 2 and q.global_position.distance_to(p.global_position) < 48.0:
+				near = true
+		p.revive_p = maxf(0.0, p.revive_p + (delta if near else -delta * 1.5))
+		if p.revive_p >= REVIVE_TIME:
+			p.revive_p = 0.0
+			p.out = false
+			p.armor.restore()
+			p.armor_tier = 0
+			cast("net_player_event", [int(p.peer_id), 0, "revive"])
 
 func _players_host(delta: float) -> void:
 	var alive := 0
@@ -738,14 +836,14 @@ func _finish_death(p, pit: bool) -> void:
 	p.armor_tier = 3
 	p.armor.tier = 3
 	p.pending = "dead"
-	rpc("rpc_player_event", int(p.peer_id), 3, "dead")
+	cast("net_player_event", [int(p.peer_id), 3, "dead"])
 	if GameManager.spend_life():
 		p.respawn_timer = 1.15
 	else:
 		p.respawn_timer = -1.0
 
 func _respawn(p) -> void:
-	rpc("rpc_respawn", int(p.peer_id), _respawn_point())
+	cast("net_respawn", [int(p.peer_id), _respawn_point()])
 
 ## Stage 5 keeps scrolling, so the last checkpoint may already be below the view: use the lift.
 func _respawn_point() -> Vector2:
@@ -762,7 +860,7 @@ func _lift_y() -> float:
 func _wipe() -> void:
 	if GameManager.spend_revive():
 		for p in players:
-			rpc("rpc_respawn", int(p.peer_id), _respawn_point())
+			cast("net_respawn", [int(p.peer_id), _respawn_point()])
 	elif not finished:
 		finished = true
 		GameManager.on_game_over()
@@ -785,12 +883,24 @@ func _trigger_boss(p) -> void:
 			if vertical:
 				# Anyone standing on the arena floor starts the fight.
 				if p.global_position.y <= pos.y + 2.0 and p.is_on_floor():
-					_start_boss(false)
+					cast("net_boss", [p.global_position, GameManager.boss_mul()])
 			elif p.global_position.x > pos.x - 8.0:
-				_start_boss(false)
+				cast("net_boss", [p.global_position, GameManager.boss_mul()])
 			return
 
-func _start_boss(skip_line: bool) -> void:
+func net_boss(at: Vector2, mul: float) -> void:
+	if boss_started:
+		return
+	_start_boss(false, mul)
+	# Whoever was still far behind joins the fight.
+	if NetworkManager.in_room and local_player and not local_player.out:
+		var far: bool = local_player.global_position.y > at.y + 60.0 if vertical else local_player.global_position.x < at.x - 340.0
+		if far:
+			local_player.global_position = at
+			local_player.velocity = Vector2.ZERO
+			local_player.invuln = 1.5
+
+func _start_boss(skip_line: bool, mul: float = -1.0) -> void:
 	if boss_started:
 		return
 	boss_started = true
@@ -802,7 +912,7 @@ func _start_boss(skip_line: bool) -> void:
 	var where := _boss_anchor()
 	boss = preload("res://scenes/bosses/boss.gd").new()
 	entities.add_child(boss)
-	boss.setup(stage_id, where, GameManager.boss_mul())
+	boss.setup(stage_id, where, mul if mul > 0.0 else GameManager.boss_mul())
 	if GameManager.demo_damage:
 		boss.scar()
 		var burst := where + Vector2(0, -40)
@@ -825,6 +935,11 @@ func _boss_anchor() -> Vector2:
 	return Vector2((map_w - StageMaps.tail(stage_id) - 10) * TILE, 13.0 * TILE)
 
 func _boss_line() -> void:
+	if NetworkManager.in_room:
+		# The fight is live on every phone, so talk without stopping anyone.
+		boss.intro = 2.0
+		dialogue.play([info.boss_line], 4.0, false)
+		return
 	locked = true
 	dialogue.play([info.boss_line])
 	await dialogue.finished
@@ -839,6 +954,10 @@ func _on_boss_dead() -> void:
 	warns.clear()
 	_punch(Vector2(-1, -0.2), 0.9)
 	GameManager.add_score(5000)
+	if NetworkManager.in_room:
+		for p in players:
+			if p.armor_tier == 2 and not p.out and NetworkManager.is_host():
+				cast("net_player_event", [int(p.peer_id), 0, "revive"])
 	boss.die_out()
 	var show = preload("res://scenes/bosses/boss_death.gd").new()
 	add_child(show)
@@ -851,21 +970,34 @@ func _on_boss_dead() -> void:
 	if bool(info.escape):
 		escape_t = 50.0
 		GameManager.escape = true
-		_open_seal()
+		if NetworkManager.is_host():
+			_open_seal()
 		AudioManager.play_music("mus_escape")
-		dialogue.play([info.clear_line])
+		if NetworkManager.in_room:
+			dialogue.play([info.clear_line], 4.5, false)
+		else:
+			dialogue.play([info.clear_line])
 	else:
 		AudioManager.play_sfx("mus_clear")
-		_clear_stage()
+		if NetworkManager.is_host():
+			_clear_stage()
 
 func _clear_stage() -> void:
 	if finished:
 		return
+	NetworkManager.spread("net_won", [])
 	finished = true
 	locked = true
-	dialogue.play([info.clear_line])
+	dialogue.play([info.clear_line], 4.0 if NetworkManager.in_room else 0.0)
 	await dialogue.finished
+	if not is_inside_tree():
+		return
 	GameManager.on_cleared()
+
+func net_won() -> void:
+	finished = true
+	locked = true
+	dialogue.play([info.clear_line], 4.0)
 
 func _open_seal() -> void:
 	if not have_exit:
@@ -877,7 +1009,7 @@ func _open_seal() -> void:
 		for y in range(9, 13):
 			packed.append(x)
 			packed.append(y)
-	rpc("rpc_clear", packed)
+	cast("net_clear", [packed])
 
 func _escape(delta: float) -> void:
 	if escape_t < 0.0 or finished:
@@ -979,7 +1111,7 @@ func _shot_hit_player(s) -> bool:
 	return false
 
 func _hurt_player(p) -> void:
-	if not NetworkManager.is_host() or dying:
+	if not NetworkManager.is_host() or dying or NetworkManager.is_away(int(p.peer_id)):
 		return
 	if p.invuln > 0.0 or p.iframes > 0.0 or p.state_name == "dash" or p.armor_tier >= 2:
 		return
@@ -995,18 +1127,16 @@ func _hurt_player(p) -> void:
 	if ev == "break":
 		p.invuln = 1.0
 		_clear_enemy_shots(p.global_position, 150.0)
-		AudioManager.play_sfx("sfx_armor_break")
 		GameManager.note_hit()
 	elif ev == "down":
 		p.down_t = 0.0
 		GameManager.note_hit()
-		AudioManager.play_sfx("sfx_die", 1.1)
 	elif ev == "dead":
 		GameManager.note_hit()
 		GameManager.note_death()
 		_finish_death(p, false)
 		return
-	rpc("rpc_player_event", int(p.peer_id), int(p.armor_tier), ev)
+	cast("net_player_event", [int(p.peer_id), int(p.armor_tier), ev])
 
 func _clear_enemy_shots(at: Vector2, radius: float) -> void:
 	var kept: Array = []
@@ -1039,6 +1169,8 @@ func _shot_hit_enemy(s) -> bool:
 			continue
 		s.hit[e.get_instance_id()] = true
 		if not NetworkManager.is_host():
+			e.flash_t = 0.09
+			_sparks(Vector2(e.global_position) + Vector2(0, aim_h), Vector2(s.vel), Color(1, 0.78, 0.42), 5)
 			if not bool(s.pierce):
 				return true
 			continue
@@ -1058,6 +1190,12 @@ func _shot_hit_enemy(s) -> bool:
 
 func _enemy_down(e, at: Vector2, push: Vector2) -> void:
 	GameManager.note_kill()
+	_down_fx(e, at, push)
+	if e.elite:
+		_add_item("armor", "+", e.global_position)
+		cast("net_item", ["armor", "+", e.global_position, next_item - 1])
+
+func _down_fx(e, at: Vector2, push: Vector2) -> void:
 	var heavy := str(e.kind) == "turret" or str(e.kind) == "elite"
 	vfx_burst(at, Color(1, 0.55, 0.22), heavy)
 	if heavy:
@@ -1065,16 +1203,16 @@ func _enemy_down(e, at: Vector2, push: Vector2) -> void:
 		AudioManager.play_sfx("sfx_explosion_big", randf_range(0.92, 1.05))
 	else:
 		AudioManager.play_sfx("sfx_explosion_small", randf_range(0.96, 1.08))
-	if e.elite:
-		_add_item("armor", "+", e.global_position)
-		rpc("rpc_item", "armor", "+", e.global_position, next_item - 1)
 
 func _shot_hit_boss(s) -> bool:
 	if boss == null or boss.dead or not boss_started:
 		return false
 	var local := boss.to_local(Vector2(s.pos))
 	if not NetworkManager.is_host():
-		return boss.hurt_point(local, 0.0, 0.0)
+		var touched: bool = boss.hurt_point(local, 0.0, 0.0)
+		if touched:
+			_sparks(Vector2(s.pos), Vector2(s.vel), Color(1, 0.82, 0.48), 4)
+		return touched
 	var hit: bool = boss.hurt_point(local, float(s.dmg), float(s.splash))
 	if hit:
 		s.boss_hit = true
@@ -1123,7 +1261,7 @@ func _pickups() -> void:
 				break
 	for item in gone:
 		items.erase(item)
-		rpc("rpc_item_gone", int(item.id))
+		cast("net_item_gone", [int(item.id)])
 
 func _anyone_near(at: Vector2, radius: float) -> bool:
 	for p in players:
@@ -1132,18 +1270,22 @@ func _anyone_near(at: Vector2, radius: float) -> bool:
 	return false
 
 func _take(p, item) -> void:
-	AudioManager.play_sfx("sfx_pickup")
+	cast("net_took", [int(p.peer_id)])
 	if str(item.kind) == "armor":
 		if p.armor_tier <= 0:
 			GameManager.add_score(250)
 		else:
-			rpc("rpc_player_event", int(p.peer_id), 0, "revive")
+			cast("net_player_event", [int(p.peer_id), 0, "revive"])
 			p.armor.restore()
 			p.armor_tier = 0
 			p.out = false
 			GameManager.add_score(100)
 	else:
-		rpc("rpc_grant", int(p.peer_id), str(item.code))
+		cast("net_grant", [int(p.peer_id), str(item.code)])
+
+func net_took(pid: int) -> void:
+	if pid == NetworkManager.my_id:
+		AudioManager.play_sfx("sfx_pickup")
 
 func _combo() -> void:
 	var th := int(GameManager.diff().combo)
@@ -1157,7 +1299,7 @@ func _combo() -> void:
 			var pos: Vector2 = host_p.global_position + Vector2(0, -28)
 			var id := next_item
 			_add_item("armor", "+", pos)
-			rpc("rpc_item", "armor", "+", pos, id)
+			cast("net_item", ["armor", "+", pos, id])
 
 func _hazards_host(delta: float) -> void:
 	_bridge_host()
@@ -1169,7 +1311,7 @@ func _hazards_host(delta: float) -> void:
 			for c in job.cells:
 				packed.append(c.x)
 				packed.append(c.y)
-			rpc("rpc_clear", packed)
+			cast("net_clear", [packed])
 	for v in vents:
 		v.t = float(v.t) - delta
 		if v.t <= 0.0:
@@ -1187,22 +1329,14 @@ func _hazards_host(delta: float) -> void:
 		if a.t <= 0.0:
 			a.t = 2.8 * float(GameManager.diff().telegraph)
 			var pos := Vector2((int(a.x) + 0.5) * TILE, 13.0 * TILE - 4.0)
-			warns.append({"pos": pos, "t": 0.7 * float(GameManager.diff().telegraph), "r": 28.0})
-	for w in warns:
-		w.t = float(w.t) - delta
-		if w.t <= 0.0 and not w.has("boom"):
-			w.boom = true
-			vfx_burst(w.pos, Color(1, 0.45, 0.2), true)
-			for p in players:
-				if p.global_position.distance_to(w.pos) < float(w.r) + 10.0:
-					_hurt_player(p)
-	warns = warns.filter(func(w): return float(w.t) > -0.35)
+			cast("net_warn", [pos, 0.7 * float(GameManager.diff().telegraph), 28.0])
+	_warn_tick(delta)
 	for r in rocks:
 		r.t = float(r.t) - delta
 		if not r.falling and r.t <= 0.0:
 			r.falling = true
 			r.pos = Vector2((int(r.x) + 0.5) * TILE, 20)
-			warns.append({"pos": Vector2(r.pos.x, 13 * TILE), "t": 0.45, "r": 16.0})
+			cast("net_warn", [Vector2(r.pos.x, 13 * TILE), 0.45, 16.0])
 		elif r.falling:
 			r.pos.y += 280.0 * delta
 			for p in players:
@@ -1243,19 +1377,43 @@ func _hazards_host(delta: float) -> void:
 		if door.shut:
 			door.t = float(door.t) + delta
 			if door.t > 8.0:
-				door.shut = false
 				door.t = 0.0
 				door.rest = 4.0
-				terrain.erase_cell(door.cell)
+				cast("net_door", [timed.find(door), false])
 			continue
 		door.rest = maxf(0.0, float(door.rest) - delta)
 		if float(door.rest) > 0.0:
 			continue
 		for p in players:
 			if p.global_position.x > float(door.cell.x) * TILE + 80.0:
-				door.shut = true
-				terrain.set_cell(door.cell, 0, Vector2i(13, 0))
+				cast("net_door", [timed.find(door), true])
 				break
+
+func _warn_tick(delta: float) -> void:
+	for w in warns:
+		w.t = float(w.t) - delta
+		if w.t <= 0.0 and not w.has("boom"):
+			w.boom = true
+			vfx_burst(w.pos, Color(1, 0.45, 0.2), true)
+			for p in players:
+				if p.global_position.distance_to(w.pos) < float(w.r) + 10.0:
+					_hurt_player(p)
+	warns = warns.filter(func(w): return float(w.t) > -0.35)
+
+func net_warn(pos: Vector2, time: float, radius: float) -> void:
+	warns.append({"pos": pos, "t": time, "r": radius})
+
+func net_creak() -> void:
+	AudioManager.play_sfx("sfx_warn", 1.4)
+	shake = maxf(shake, 0.4)
+
+func net_door(i: int, shut: bool) -> void:
+	var door: Dictionary = timed[i]
+	door.shut = shut
+	if shut:
+		terrain.set_cell(door.cell, 0, Vector2i(13, 0))
+	else:
+		terrain.erase_cell(door.cell)
 
 func _bridge_host() -> void:
 	for p in players:
@@ -1269,7 +1427,7 @@ func _bridge_host() -> void:
 				_gather_bridge(c, blob)
 				if blob.size() > 0:
 					bridge_jobs.append({"cells": blob, "t": 0.55, "done": false})
-					AudioManager.play_sfx("sfx_warn", 1.4)
+					cast("net_creak", [])
 
 func _bridge_busy(c: Vector2i) -> bool:
 	for job in bridge_jobs:
@@ -1309,7 +1467,7 @@ func _local_hazards(delta: float) -> void:
 		for dy in [0, 1]:
 			var c := Vector2i(cell.x, cell.y + dy)
 			if crumble.has(c) and float(crumble[c]) < 0.0 and local_player.is_on_floor():
-				rpc("rpc_crumble", c.x, c.y)
+				cast("net_crumble", [c.x, c.y])
 	var dying: Array = []
 	for c in crumble.keys():
 		if float(crumble[c]) >= 0.0:
@@ -1344,9 +1502,16 @@ func _follow_camera(delta: float) -> void:
 	var half := view * 0.5
 	var focus := checkpoint
 	var lead_x := -99999.0
+	# Each phone follows its own character, or a teammate while waiting to come back.
+	var watch = local_player
+	if watch == null or watch.out:
+		for p in players:
+			if not p.out:
+				watch = p
+				break
 	var count := 0
 	for p in players:
-		if not is_instance_valid(p) or p.out:
+		if not is_instance_valid(p) or p.out or (NetworkManager.in_room and p != watch):
 			continue
 		focus = p.global_position
 		lead_x = maxf(lead_x, p.global_position.x)
@@ -1410,18 +1575,23 @@ func _view() -> Vector2:
 func _broadcast() -> void:
 	var pack := PackedFloat32Array()
 	for e in enemies:
-		if not is_instance_valid(e):
-			pack.append(-9999)
-			pack.append(0)
-			pack.append(0)
-			continue
-		pack.append(e.global_position.x)
-		pack.append(e.global_position.y)
-		pack.append(e.hp)
-	rpc("rpc_enemies", pack)
-	if boss:
-		rpc("rpc_boss", boss.global_position.x, boss.global_position.y, boss.phase, boss.core_open, boss.dead, boss.pack_hp())
-	rpc("rpc_clock", clock, escape_t, polarity)
+		if is_instance_valid(e) and not e.dead:
+			pack.append_array([e.global_position.x, e.global_position.y, e.hp])
+		else:
+			pack.append_array([0.0, 0.0, 0.0])
+	NetworkManager.spread("net_enemies", [pack], true)
+	if boss and boss_started:
+		NetworkManager.spread("net_boss_state", [boss.pack_net()], not boss.dead)
+	var team: Array = []
+	for p in players:
+		team.append([int(p.peer_id), p.armor_tier, p.out, p.revive_p, p.down_t])
+	var vent: Array = []
+	for v in vents:
+		vent.append([bool(v.on), float(v.t)])
+	var rock: Array = []
+	for q in rocks:
+		rock.append([bool(q.falling), q.pos])
+	NetworkManager.spread("net_world", [clock, escape_t, polarity, scroll_y, team, vent, rock], true)
 
 func _process(delta: float) -> void:
 	banner = maxf(0.0, banner - delta)
@@ -1429,6 +1599,7 @@ func _process(delta: float) -> void:
 		atmos.global_position = cam.global_position + cam.offset
 	_sync_plates()
 	queue_redraw()
+	toast_t = maxf(0.0, toast_t - delta)
 	if fx_node:
 		fx_node.queue_redraw()
 	hurt_flash = maxf(0.0, hurt_flash - delta * 1.5)
@@ -1510,14 +1681,14 @@ func is_one_way(world: Vector2) -> bool:
 
 func fire_from(player, origin: Vector2, aim: Vector2, data: WeaponData) -> void:
 	if player.is_local():
-		rpc("rpc_fire", int(player.peer_id), origin, aim.angle(), data.code)
+		cast("net_fire", [int(player.peer_id), origin, aim.angle(), data.code])
 
 func spawn_shot(pos: Vector2, vel: Vector2, dmg: float, from_player: bool, pierce: bool, homing: bool, splash: float, tint: Color, owner: int = 0) -> void:
 	if NetworkManager.is_host():
-		rpc("rpc_shot", pos, vel, dmg, from_player, pierce, homing, splash, tint, owner)
+		cast("net_shot", [pos, vel, dmg, from_player, pierce, homing, splash, tint, owner])
 
 func warn_zone(pos: Vector2, radius: float, time: float) -> void:
-	warns.append({"pos": pos, "t": time, "r": radius})
+	cast("net_warn", [pos, time, radius])
 
 func muzzle_fx(pos: Vector2, aim: Vector2, tint: Color, code: String = "", floor_y: float = INF) -> void:
 	var style := code.to_lower()
@@ -1683,40 +1854,15 @@ func _fx(v: Dictionary) -> void:
 func afterimage(pos: Vector2, _region: Rect2, _tex: Texture2D, _face: int) -> void:
 	vfx.append({"pos": pos + Vector2(0, -30), "life": 0.18, "max": 0.18, "color": Color(0.7, 0.85, 1, 0.8)})
 
-func request_revive(by) -> void:
-	if by == null or not by.is_local():
-		return
-	if NetworkManager.is_host():
-		_revive_tick(by, get_physics_process_delta_time())
-	else:
-		rpc_id(1, "rpc_ask_revive", int(by.peer_id))
-
-func _revive_tick(by, delta: float) -> void:
-	for p in players:
-		if p == by or p.armor_tier != 2 or p.out:
-			p.revive_p = 0.0 if p != by else p.revive_p
-			continue
-		if by.global_position.distance_to(p.global_position) < 48.0:
-			p.revive_p += delta
-			if p.revive_p >= 2.0:
-				p.revive_p = 0.0
-				p.out = false
-				p.armor.restore()
-				p.armor_tier = 0
-				AudioManager.play_sfx("sfx_revive")
-				rpc("rpc_player_event", int(p.peer_id), 0, "revive")
-		else:
-			p.revive_p = 0.0
-
 func notify_drop(code: String, pos: Vector2) -> void:
 	if code == "":
 		return
 	if NetworkManager.is_host():
 		var id := next_item
 		_add_item("wpn", code, pos)
-		rpc("rpc_item", "wpn", code, pos, id)
+		cast("net_item", ["wpn", code, pos, id])
 	else:
-		rpc_id(1, "rpc_request_drop", code, pos)
+		NetworkManager.ask("net_drop_weapon", [code, pos])
 
 func _add_shot(pos: Vector2, vel: Vector2, dmg: float, from_player: bool, pierce: bool, homing: bool, splash: float, tint: Color, owner: int) -> void:
 	shots.append({
@@ -1764,9 +1910,17 @@ func _spawn_weapon(pid: int, origin: Vector2, angle: float, code: String) -> voi
 	var data := _weapon_data(code)
 	if NetworkManager.is_host():
 		var now := Time.get_ticks_msec()
-		if float(shot_gate.get(pid, 0.0)) > 0.0 and now < int(shot_gate[pid]):
-			return
-		shot_gate[pid] = now + int(1000.0 / maxf(0.2, data.rate)) - 30
+		var gap := int(1000.0 / maxf(0.2, data.rate)) - 30
+		if pid == NetworkManager.my_id:
+			if now < int(shot_gate.get(pid, 0)):
+				return
+			shot_gate[pid] = now + gap
+		else:
+			# Packets arrive in bunches: allow a short burst, but not a faster gun.
+			var due := maxi(int(shot_gate.get(pid, 0)), now - 500)
+			if due > now + 60:
+				return
+			shot_gate[pid] = due + gap
 	var aim := Vector2.from_angle(angle)
 	var n := maxi(1, data.pellets)
 	for i in n:
@@ -1774,25 +1928,23 @@ func _spawn_weapon(pid: int, origin: Vector2, angle: float, code: String) -> voi
 		var dir := aim.rotated(deg_to_rad(data.spread) * t)
 		_add_shot(origin, dir * data.speed, data.damage, true, data.pierce, data.homing, data.splash, data.tint, pid)
 
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_fire(pid: int, origin: Vector2, angle: float, code: String) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != pid:
-		return
+func net_fire(pid: int, origin: Vector2, angle: float, code: String) -> void:
 	_spawn_weapon(pid, origin, angle, code)
+	if pid != NetworkManager.my_id:
+		for p in players:
+			if int(p.peer_id) == pid:
+				p.recoil = 0.8
+				muzzle_fx(origin, Vector2.from_angle(angle), Color(1, 0.8, 0.5), code, p.global_position.y)
+		if local_player and local_player.global_position.distance_to(origin) < 620.0:
+			AudioManager.weapon_sfx(code)
 
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_shot(pos: Vector2, vel: Vector2, dmg: float, from_player: bool, pierce: bool, homing: bool, splash: float, tint: Color, owner: int) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != 1:
-		return
+func net_shot(pos: Vector2, vel: Vector2, dmg: float, from_player: bool, pierce: bool, homing: bool, splash: float, tint: Color, owner: int) -> void:
 	_add_shot(pos, vel, dmg, from_player, pierce, homing, splash, tint, owner)
+	if not NetworkManager.is_host():
+		AudioManager.play_take("sfx_gun_enemy", 0.9, 1.1, 0.05)
+		muzzle_fx(pos, vel, Color(1, 0.55, 0.25))
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_player_event(pid: int, tier: int, ev: String) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != 1:
-		return
+func net_player_event(pid: int, tier: int, ev: String) -> void:
 	for p in players:
 		if int(p.peer_id) != pid:
 			continue
@@ -1804,61 +1956,51 @@ func rpc_player_event(pid: int, tier: int, ev: String) -> void:
 			p.apply_event(tier, ev)
 		else:
 			p.apply_event(tier, ev)
+			if ev == "break":
+				AudioManager.play_sfx("sfx_armor_break")
+			elif ev == "down" and not p.is_local():
+				say("隊友倒下了！站到他身邊救他")
 			if ev == "revive":
+				p.revive_p = 0.0
+				if NetworkManager.in_room:
+					AudioManager.play_sfx("sfx_revive")
 				p.out = false
 				p.down_t = 0.0
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_respawn(pid: int, pos: Vector2) -> void:
+func net_respawn(pid: int, pos: Vector2) -> void:
 	for p in players:
 		if int(p.peer_id) == pid:
 			p.respawn_timer = -1.0
 			p.respawn_at(pos)
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_grant(pid: int, code: String) -> void:
+func net_grant(pid: int, code: String) -> void:
 	for p in players:
 		if int(p.peer_id) != pid or not p.is_local():
 			continue
 		var old := str(p.weapon.give(code))
 		notify_drop(old, p.global_position + Vector2(0, -12))
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_item(kind: String, code: String, pos: Vector2, id: int) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != 1:
-		return
+func net_item(kind: String, code: String, pos: Vector2, id: int) -> void:
 	for item in items:
 		if int(item.id) == id:
 			return
 	items.append({"id": id, "kind": kind, "code": code, "pos": pos, "bob": 0.0})
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_item_gone(id: int) -> void:
+func net_item_gone(id: int) -> void:
 	var kept: Array = []
 	for item in items:
 		if int(item.id) != id:
 			kept.append(item)
 	items = kept
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_request_drop(code: String, pos: Vector2) -> void:
+func net_drop_weapon(code: String, pos: Vector2) -> void:
 	if not NetworkManager.is_host():
 		return
 	var id := next_item
 	_add_item("wpn", code, pos)
-	rpc("rpc_item", "wpn", code, pos, id)
+	cast("net_item", ["wpn", code, pos, id])
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_ask_revive(pid: int) -> void:
-	if not NetworkManager.is_host():
-		return
-	for p in players:
-		if int(p.peer_id) == pid:
-			_revive_tick(p, get_physics_process_delta_time())
-
-@rpc("any_peer", "call_local", "reliable")
-func rpc_clear(packed: PackedInt32Array) -> void:
+func net_clear(packed: PackedInt32Array) -> void:
 	var i := 0
 	while i + 1 < packed.size():
 		var c := Vector2i(packed[i], packed[i + 1])
@@ -1866,44 +2008,56 @@ func rpc_clear(packed: PackedInt32Array) -> void:
 		bridges.erase(c)
 		i += 2
 
-@rpc("any_peer", "call_local", "reliable")
-func rpc_crumble(x: int, y: int) -> void:
+func net_crumble(x: int, y: int) -> void:
 	var c := Vector2i(x, y)
 	if crumble.has(c) and float(crumble[c]) < 0.0:
 		crumble[c] = 0.32
 
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_enemies(pack: PackedFloat32Array) -> void:
-	if NetworkManager.is_host():
-		return
-	var i := 0
-	for e in enemies:
-		if i + 2 >= pack.size():
-			break
-		if is_instance_valid(e):
-			e.global_position = Vector2(pack[i], pack[i + 1])
-			e.hp = pack[i + 2]
-			if e.hp <= 0.0 and not e.dead:
-				e.dead = true
-		i += 3
+func net_enemies(pack: PackedFloat32Array) -> void:
+	for i in mini(enemies.size(), int(pack.size() / 3.0)):
+		var e = enemies[i]
+		if not is_instance_valid(e) or e.dead:
+			continue
+		var hp := pack[i * 3 + 2]
+		if hp <= 0.0:
+			e.hp = 0.0
+			e.dead = true
+			_down_fx(e, Vector2(e.global_position) + Vector2(0, -20), Vector2.RIGHT)
+			continue
+		e.net_at = Vector2(pack[i * 3], pack[i * 3 + 1])
+		e.hp = hp
 
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_boss(x: float, y: float, phase: int, core_open: bool, dead: bool, hp: PackedFloat32Array) -> void:
-	if NetworkManager.is_host() or boss == null:
+func net_boss_state(pack: Array) -> void:
+	if boss == null or boss.dead:
 		return
-	boss.global_position = Vector2(x, y)
-	boss.phase = phase
-	boss.core_open = core_open
-	boss.dead = dead
-	boss.apply_hp(hp)
-	if phase == 2 and AudioManager.current != str(info.boss_music2):
-		AudioManager.play_music(str(info.boss_music2))
+	boss.just_broke = false
+	boss.take_net(pack)
+	if boss.just_broke and not boss.dead:
+		_chain(boss.break_at, 2)
+		_punch(Vector2.RIGHT, 0.55)
 
-@rpc("any_peer", "call_local", "unreliable")
-func rpc_clock(c: float, esc: float, pol: int) -> void:
-	if NetworkManager.is_host():
-		return
-	if absf(clock - c) > 0.25:
-		clock = c
+func net_world(c: float, esc: float, pol: int, scroll: float, team: Array, vent: Array, rock: Array) -> void:
+	# Ease towards the host's clock: moving platforms run on it and must not jump.
+	clock = c if absf(clock - c) > 0.6 else lerpf(clock, c, 0.15)
+	scroll_y = scroll if absf(scroll_y - scroll) > 60.0 else lerpf(scroll_y, scroll, 0.2)
 	escape_t = esc
-	polarity = pol
+	if pol != polarity:
+		polarity = pol
+		AudioManager.play_sfx("sfx_ui", 0.8)
+	for row in team:
+		for p in players:
+			if int(p.peer_id) == int(row[0]):
+				if not p.is_local():
+					p.armor_tier = int(row[1])
+					p.out = bool(row[2])
+				p.revive_p = float(row[3])
+				p.down_t = float(row[4])
+	for i in mini(vents.size(), vent.size()):
+		var v: Dictionary = vents[i]
+		if bool(vent[i][0]) and not v.on and local_player and absf(local_player.global_position.x - (float(v.x) + 0.5) * TILE) < 430.0:
+			AudioManager.play_take("sfx_vent", 1.0, 1.0, 0.1)
+		v.on = bool(vent[i][0])
+		v.t = float(vent[i][1])
+	for i in mini(rocks.size(), rock.size()):
+		rocks[i].falling = bool(rock[i][0])
+		rocks[i].pos = rock[i][1]

@@ -26,6 +26,7 @@ var step_at := 0
 var skin_fit := 1.0
 var skin_center := Vector2.ZERO
 var just_broke := false
+var net_at := Vector2.INF
 var break_at := Vector2.ZERO
 var smokers := {}
 var spark_tex: Texture2D
@@ -409,6 +410,34 @@ func _nearest(players: Array):
 			best = p
 	return best
 
+## Everything a guest's phone needs to show the same fight.
+func pack_net() -> Array:
+	return [global_position, phase, core_open, pack_hp(), intro, wind, attack if wind > 0.0 else {}]
+
+func take_net(a: Array) -> void:
+	net_at = a[0]
+	phase = int(a[1])
+	core_open = bool(a[2])
+	intro = float(a[4])
+	if wind > 0.0 and float(a[5]) <= 0.0 and rig and not attack.is_empty():
+		rig.fired(str(attack.part))
+		AudioManager.play_sfx("sfx_boss", 0.9)
+	elif wind <= 0.0 and float(a[5]) > 0.0:
+		AudioManager.play_sfx("sfx_boss_alarm", 0.9 if phase == 1 else 1.15)
+	wind = float(a[5])
+	attack = a[6]
+	apply_hp(a[3])
+
+func guest_tick(delta: float, players: Array) -> void:
+	bob += delta
+	flash = maxf(0.0, flash - delta)
+	wind = maxf(0.01, wind - delta) if wind > 0.0 else 0.0
+	if net_at != Vector2.INF:
+		global_position = global_position.lerp(net_at, clampf(delta * 10.0, 0.0, 1.0))
+	var tgt = _nearest(players)
+	if tgt != null:
+		look = (tgt.global_position + Vector2(0, -20)) - (global_position + Vector2(0, -90))
+
 func pack_hp() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	for p in parts:
@@ -417,8 +446,15 @@ func pack_hp() -> PackedFloat32Array:
 
 func apply_hp(values: PackedFloat32Array) -> void:
 	for i in mini(values.size(), parts.size()):
+		var was := bool(parts[i].dead)
+		if values[i] < float(parts[i].hp) - 0.01:
+			flash = 0.045
 		parts[i].hp = values[i]
 		parts[i].dead = values[i] <= 0.0
+		if parts[i].dead and not was:
+			just_broke = true
+			break_at = global_position + (parts[i].rect as Rect2).get_center()
+			AudioManager.play_sfx("sfx_explosion_big", 0.9)
 	_refresh()
 
 func scar() -> void:
