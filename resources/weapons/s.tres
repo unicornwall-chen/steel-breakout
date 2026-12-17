@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/weapons/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+wid = 1
+code = "S"
+display_name = "五連發散彈砲"
+rate = 2.5
+damage = 1.5
+pellets = 5
+spread = 30.0
+speed = 760.0
+pierce = false
+homing = false
+splash = 0.0
+tint = Color(1, 0.62, 0.32, 1)

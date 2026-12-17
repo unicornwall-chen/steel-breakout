@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/weapons/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+wid = 0
+code = "M"
+display_name = "重型突擊步槍"
+rate = 8.0
+damage = 1.0
+pellets = 1
+spread = 0.0
+speed = 920.0
+pierce = false
+homing = false
+splash = 0.0
+tint = Color(1, 0.92, 0.6, 1)

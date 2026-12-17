@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/weapons/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+wid = 2
+code = "L"
+display_name = "穿透電漿雷射"
+rate = 2.0
+damage = 4.0
+pellets = 1
+spread = 0.0
+speed = 1280.0
+pierce = true
+homing = false
+splash = 0.0
+tint = Color(0.45, 1, 0.55, 1)
