@@ -7,6 +7,13 @@ func update(p) -> void:
 	var right := v.x > 0.28
 	var up := v.y < -0.28
 	var down := v.y > 0.28
+	# Snap to the nearest of eight directions, so a thumb that is only roughly upright still counts as straight up.
+	if absf(v.x) < absf(v.y) * 0.414:
+		left = false
+		right = false
+	elif absf(v.y) < absf(v.x) * 0.414:
+		up = false
+		down = false
 	if lock:
 		p.lock_aim = true
 		var ax := 0.0
@@ -28,7 +35,7 @@ func update(p) -> void:
 			p.face = int(sign(ax))
 		return
 	p.lock_aim = false
-	p.move_x = clampf(v.x, -1.0, 1.0)
+	p.move_x = clampf(v.x, -1.0, 1.0) if left or right else 0.0
 	p.crouch_want = down and p.is_on_floor()
 	var ax2 := 0.0
 	var ay2 := 0.0
@@ -36,8 +43,9 @@ func update(p) -> void:
 		ax2 = -1.0
 	elif right:
 		ax2 = 1.0
-	elif absf(p.move_x) > 0.1:
-		ax2 = signf(p.move_x)
+	elif up or (down and not p.is_on_floor()):
+		# Up or down on its own: fire straight along the vertical.
+		ax2 = 0.0
 	else:
 		ax2 = float(p.face)
 	if up:

@@ -63,14 +63,26 @@ func _on_mode(mode: String) -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE if mode == "play" else Control.MOUSE_FILTER_STOP
 	add_child(root)
+	if mode == "intro":
+		var splash := preload("res://scenes/ui/walldy_splash.gd").new()
+		root.add_child(splash)
+		splash.finished.connect(func(): GameManager.go("title"))
+		return
 	if mode == "play":
 		return
 	if mode == "title" or mode == "character" or mode == "difficulty" or mode == "stages" or mode == "lobby" or mode == "manual" or mode == "settings" or mode == "help" or mode == "credits":
 		AudioManager.play_music("mus_title")
-		if prev != mode:
+		if prev != mode and prev != "intro":
 			AudioManager.play_sfx("sfx_ui_move")
 	if mode == "title":
 		_title_screen()
+		if prev == "intro":
+			var veil := ColorRect.new()
+			veil.color = Color.BLACK
+			veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+			veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			root.add_child(veil)
+			veil.create_tween().tween_property(veil, "color:a", 0.0, 0.5)
 		return
 	var bg := ColorRect.new()
 	bg.color = Color(INK.r, INK.g, INK.b, 0.72 if mode == "pause" else 1.0)
@@ -440,6 +452,7 @@ func _help(box: Control) -> void:
 		"移動　方向鍵 / WASD / 左搖桿",
 		"跳躍　K、空白鍵、手把 A　　按住下方再跳可落下薄平台",
 		"射擊　J 按住連射、手把 X / RT",
+		"垂直射擊　只按上就朝正上方；跳起後只按下就朝正下方",
 		"鎖定瞄準　按住 Shift 或 L1，人停住並八向瞄準",
 		"戰術推進　L、手把 B / R1　　1.5 秒冷卻，開場短暫無敵",
 		"切換武器　I、Q、手把 Y",

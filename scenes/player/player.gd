@@ -247,6 +247,8 @@ func common(delta: float) -> String:
 		weapon.switch()
 	if state_name != "downed" and state_name != "dead" and state_name != "armor_break":
 		if InputConfig.held("shoot"):
+			# Aim first, or the first shot after a change of direction goes the old way.
+			refresh_aim()
 			try_shoot()
 	if InputConfig.held("revive") and stage:
 		stage.request_revive(self)

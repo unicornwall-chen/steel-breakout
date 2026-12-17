@@ -218,7 +218,7 @@ function steelStartGate() {
 	var tries = 0;
 	(function check() {
 		var ctx = window.__steelAudio;
-		if (ctx && ctx.state === "running") return;
+		if (ctx && ctx.state === "running") { window.__steelReady = true; return; }
 		if (++tries < 4) { steelUnlockAudio(); setTimeout(check, 120); return; }
 		var gate = document.getElementById("start-gate");
 		gate.style.display = "flex";
@@ -227,6 +227,7 @@ function steelStartGate() {
 			ev.stopPropagation();
 			steelUnlockAudio();
 			gate.remove();
+			window.__steelReady = true;
 			window.removeEventListener("keydown", go, true);
 			document.getElementById("canvas").focus();
 		}

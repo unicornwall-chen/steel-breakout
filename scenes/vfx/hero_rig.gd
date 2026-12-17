@@ -198,6 +198,9 @@ func _apply(recoil: float) -> void:
 	# A steep aim would put the gun through the helmet, so push the arms forward.
 	var steep := clampf(-aim_a - 0.5, 0.0, 1.1) / 1.1
 	shoulder += Vector2(34.0, 10.0) * steep
+	# Straight down: hold the gun out in front so it clears the knees.
+	var under := clampf(aim_a - 0.9, 0.0, 0.67) / 0.67
+	shoulder += Vector2(58.0, 6.0) * under
 	part.arms.position = shoulder - Vector2.from_angle(aim_a) * recoil * 22.0
 	part.arms.rotation = aim_a - deg_to_rad(float(spec.aim))
 
