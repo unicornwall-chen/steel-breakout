@@ -1,7 +1,7 @@
 extends RefCounted
 ## Pickup badges: one shape, one colour and one name per item. The HUD reuses the icons.
 
-const NAMES := {"M": "步槍", "S": "散彈", "L": "雷射", "H": "追蹤飛彈", "armor": "修復裝甲"}
+const NAMES := {"M": "步槍", "S": "散彈", "L": "雷射", "H": "追蹤飛彈", "armor": "裝甲維修"}
 
 static func tint(code: String) -> Color:
 	match code:

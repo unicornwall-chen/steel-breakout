@@ -9,7 +9,7 @@
 		<meta name="apple-mobile-web-app-capable" content="yes">
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 		<meta name="apple-mobile-web-app-title" content="鋼鐵突圍">
-		<meta name="theme-color" content="#0a0b0e">
+		<meta name="theme-color" content="#0a0806">
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -32,54 +32,20 @@ body {
 	outline: none;
 }
 
-#status, #status-splash, #status-progress {
-	position: absolute;
-	left: 0;
-	right: 0;
-}
-
-#status, #status-splash {
-	top: 0;
-	bottom: 0;
-}
-
 #status {
-	background-color: $GODOT_SPLASH_COLOR;
+	position: absolute;
+	inset: 0;
+	background-color: #0a0806;
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
 	align-items: center;
+	gap: 18px;
 	visibility: hidden;
-}
-
-#status-splash {
-	max-height: 100%;
-	max-width: 100%;
-	margin: auto;
-}
-
-#status-splash.show-image--false {
-	display: none;
-}
-
-#status-splash.fullsize--true {
-	height: 100%;
-	width: 100%;
-	object-fit: contain;
-}
-
-#status-splash.use-filter--false {
-	image-rendering: pixelated;
 }
 
 #status-progress, #status-notice {
 	display: none;
-}
-
-#status-progress {
-	bottom: 10%;
-	width: 50%;
-	margin: 0 auto;
 }
 
 #status-notice {
@@ -102,22 +68,28 @@ body {
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 }
-#load-label {
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: calc(10% + 28px);
-	text-align: center;
-	font-family: "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
-	letter-spacing: 0.12em;
-	color: #f2efe6;
-	font-size: 15px;
-	z-index: 2;
+#load-name {
+	font: 700 clamp(30px, 11vh, 60px)/1.1 "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+	letter-spacing: 0.22em;
+	margin-right: -0.22em;
+	background: linear-gradient(180deg, #fff3c4, #f0bf55 50%, #b5771f);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
 }
+#load-label, #rotate-hint {
+	font-family: "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
+	text-align: center;
+	padding: 0 24px;
+}
+#load-label { letter-spacing: 0.12em; color: #f2efe6; font-size: 17px; }
+#rotate-hint { color: #d4b483; font-size: 14px; line-height: 1.5; }
+#rotate-hint:empty { display: none; }
 #status-progress {
 	appearance: none;
-	height: 10px;
-	border: 1px solid #d4b483;
+	width: min(56vw, 460px);
+	height: 6px;
+	border: 1px solid #b5771f;
 	background: #141820;
 	border-radius: 0;
 }
@@ -131,10 +103,11 @@ body {
 	z-index: 5;
 	align-items: center;
 	justify-content: center;
-	background: rgba(6, 7, 10, 0.55);
+	background: #0a0806;
 	cursor: pointer;
 }
 #start-gate div {
+	text-align: center;
 	padding: 18px 44px;
 	border: 2px solid #d4b483;
 	border-radius: 10px;
@@ -149,22 +122,13 @@ body {
 @media (orientation: portrait) and (pointer: coarse) {
 	#turn-phone {
 		display: flex; position: fixed; inset: 0; z-index: 9; flex-direction: column; gap: 22px;
-		align-items: center; justify-content: center; background: #0a0b0e; color: #f2efe6;
+		align-items: center; justify-content: center; background: #0a0806; color: #f2efe6;
 		font: 600 20px "PingFang TC", "Noto Sans TC", sans-serif; letter-spacing: 0.1em;
 	}
 	#turn-phone i { width: 52px; height: 92px; border: 3px solid #d4b483; border-radius: 10px; animation: turn-phone 2.2s ease-in-out infinite; }
 }
 @keyframes turn-phone { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 #start-gate small { display: block; margin-top: 10px; font-size: 14px; font-weight: 400; letter-spacing: 0.04em; color: #d4b483; text-align: center; }
-#rotate-hint {
-	position: absolute;
-	left: 0; right: 0; bottom: calc(10% - 8px);
-	text-align: center;
-	color: #d4b483;
-	font-size: 12px;
-	font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-	z-index: 2;
-}
 		</style>
 		$GODOT_HEAD_INCLUDE
 	</head>
@@ -181,10 +145,10 @@ body {
 		<div id="turn-phone"><i></i>請將手機轉為橫向</div>
 
 		<div id="status">
-			<img id="status-splash" class="$GODOT_SPLASH_CLASSES" src="$GODOT_SPLASH" alt="">
-			<div id="load-label">鋼鐵突圍　載入中 0%</div>
+			<div id="load-name">鋼鐵突圍</div>
 			<progress id="status-progress" max="100" value="0"></progress>
-			<div id="rotate-hint">建議橫向遊玩。加入主畫面可獲得較穩定的全螢幕。</div>
+			<div id="load-label">載入中 0%</div>
+			<div id="rotate-hint"></div>
 			<div id="status-notice"></div>
 		</div>
 
@@ -234,6 +198,9 @@ try {
 // straight away so the title music starts with the title screen.
 var steelTouch = matchMedia("(pointer: coarse)").matches;
 var steelStandalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
+if (steelTouch && !steelStandalone && !(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) {
+	document.getElementById("rotate-hint").textContent = "要全螢幕：分享 → 加入主畫面，再從主畫面開啟";
+}
 // Fill the whole phone screen and hold it sideways. iPhone browsers do not offer this to web pages.
 window.steelFull = function (toggle) {
 	var d = document, el = d.documentElement, now = d.fullscreenElement || d.webkitFullscreenElement;
@@ -375,7 +342,7 @@ const engine = new Engine(GODOT_CONFIG);
 					statusProgress.value = current;
 					statusProgress.max = total;
 					var pct = Math.max(0, Math.min(100, Math.round(current / total * 100)));
-					if (loadLabel) loadLabel.textContent = "鋼鐵突圍　載入中 " + pct + "%";
+					if (loadLabel) loadLabel.textContent = "載入中 " + pct + "%";
 				} else {
 					statusProgress.removeAttribute('value');
 					statusProgress.removeAttribute('max');

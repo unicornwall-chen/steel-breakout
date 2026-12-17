@@ -167,9 +167,10 @@ func _process(delta: float) -> void:
 		sm.position = (p.rect as Rect2).get_center()
 		if p.dead:
 			sm.texture = smoke_tex
-			sm.color = Color(0.16, 0.14, 0.12, 0.85)
-			sm.scale_amount_min = 0.14
-			sm.scale_amount_max = 0.3
+			sm.position = rig.position + rig.stump(str(p.id)) * skin_fit
+			sm.color = Color(0.5, 0.46, 0.43, 0.42)
+			sm.scale_amount_min = 0.1
+			sm.scale_amount_max = 0.22
 		else:
 			sm.texture = spark_tex
 			sm.color = Color(1, 0.62, 0.2, 0.95)
@@ -468,6 +469,7 @@ func _dress_aaa() -> void:
 		if boxes.has(str(p.id)):
 			var box: Array = boxes[str(p.id)]
 			p.rect = _aaa_rect(box[0], box[1], box[2], box[3])
+			rig.spots[str(p.id)] = Vector4((float(box[0]) + float(box[2])) * 0.5, (float(box[1]) + float(box[3])) * 0.5, clampf((float(box[2]) - float(box[0])) * 0.3, 26.0, 72.0), clampf((float(box[3]) - float(box[1])) * 0.3, 22.0, 52.0))
 			p.spot = Vector2(float(box[0]) + float(box[2]), float(box[1]) + float(box[3])) * 0.5
 
 func _aaa_rect(x0: float, y0: float, x1: float, y1: float) -> Rect2:
@@ -646,18 +648,15 @@ func _draw_spider() -> void:
 		var rect: Rect2 = p.rect
 		var c := rect.get_center()
 		if p.dead:
-			var flick := 0.45 + sin(bob * 14.0) * 0.55
-			draw_line(c + Vector2(-18, 5), c + Vector2(12, -3), Color(0.02, 0.008, 0.005, 0.9), 2.4)
-			draw_line(c + Vector2(-8, 9), c + Vector2(6, -9), Color(0.12, 0.04, 0.02, 0.75), 1.5)
-			draw_line(c + Vector2(-14, -6), c + Vector2(-1, 7), Color(0.04, 0.02, 0.01, 0.8), 1.3)
-			draw_rect(rect, Color(0.015, 0.008, 0.006, 0.5))
-			var rise := fposmod(bob * 18.0, 34.0)
-			draw_circle(c + Vector2(-2, -12.0 - rise), 7.5 + rise * 0.22, Color(0.05, 0.045, 0.04, 0.7 * (1.0 - rise / 34.0)))
-			draw_circle(c + Vector2(8, -6.0 - rise * 0.55), 5.5, Color(0.08, 0.07, 0.06, 0.5))
-			var spark := Vector2(sin(bob * 17.0) * 16.0, -10.0 - flick * 14.0)
-			draw_line(c, c + spark, Color(1, 0.72, 0.22, flick), 1.8)
-			draw_line(c, c + Vector2(-sin(bob * 9.0) * 10.0, -4.0), Color(1, 0.42, 0.1, flick * 0.9), 1.3)
-			draw_circle(c + spark, 2.1, Color(1, 0.92, 0.65, flick))
+			# The damage itself is on the part (wreck.gdshader); here only the live wiring spits.
+			var at: Vector2 = rig.position + rig.stump(str(p.id)) * skin_fit
+			var beat := fposmod(bob * 1.7 + float(str(p.id).length()) * 0.37, 1.0)
+			if beat < 0.35:
+				var lit := 1.0 - beat / 0.35
+				for i in 3:
+					var d := Vector2.from_angle(sin(floorf(bob * 1.7) * 7.0 + i * 2.1) * PI) * (6.0 + beat * 46.0)
+					draw_line(at + d * 0.55, at + d, Color(1, 0.8, 0.42, lit), 1.2)
+				draw_circle(at, 2.2, Color(1, 0.93, 0.7, lit))
 		elif not p.core and float(p.hp) < float(p.max) * 0.55:
 			var f2 := 0.35 + sin(bob * 13.0) * 0.45
 			draw_circle(c, 2.4, Color(1, 0.55, 0.12, f2))
@@ -673,9 +672,6 @@ func _draw_spider() -> void:
 			draw_arc(c, 6.0 + gather * 18.0, 0, TAU, 24, Color(1, 0.28, 0.1, 0.75), 2.0)
 			draw_arc(c, 3.0 + gather * 8.0, 0, TAU, 16, Color(1, 0.8, 0.35, 0.9), 1.2)
 			draw_circle(c, 2.6, Color(1, 0.96, 0.82, 0.95))
-	if phase == 2:
-		draw_circle(Vector2(-36, -70), 9, Color(0.04, 0.04, 0.04, 0.4))
-		draw_circle(Vector2(48, -96), 12, Color(0.05, 0.04, 0.04, 0.32))
 
 func _silhouette(body: Color, trim: Color, hot: Color) -> void:
 	match stage_id:

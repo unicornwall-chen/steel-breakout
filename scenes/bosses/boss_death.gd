@@ -118,9 +118,11 @@ func _blast() -> void:
 		# Cut loose from the hull, which keeps sinking.
 		s.reparent(self)
 		s.show_behind_parent = true
-		s.material = null
+		if not s.has_meta("torn"):
+			s.material = null
 		s.self_modulate = Color(0.46, 0.4, 0.37)
-	hull.material = null
+	if not hull.has_meta("torn"):
+		hull.material = null
 	wreck = hull
 	drop = clampf(floor_y + 12.0 - (hull.global_position.y + _lowest(hull)), 0.0, 170.0)
 	hull.self_modulate = Color(0.55, 0.47, 0.44)

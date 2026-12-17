@@ -20,7 +20,19 @@ const STEP := {1: 92.0, 2: 80.0, 7: 110.0, 9: 110.0}
 const GAIT := {"a": 0.0, "b": 0.5, "c": 0.62, "d": 0.12, "e": 0.8}
 const LIFT := {1: 34.0, 2: 30.0, 7: 46.0, 9: 46.0}
 
+## Hull damage that should not sit on the weapon's own middle: centre x, y, half width, half height.
+const BLOWN := {
+	5: {"nozzle": [Vector4(600, 165, 48, 34), Vector4(700, 185, 34, 30)]},
+	10: {"shell": [Vector4(770, 210, 74, 52), Vector4(455, 395, 58, 44), Vector4(560, 85, 60, 30)]},
+}
+
 var id := 1
+var spots := {}
+var ruined := {}
+var scars := {}
+var stumps := {}
+var torn := {}
+var holes := {}
 var node := {}
 var row := {}
 var rest := {}
@@ -148,7 +160,8 @@ func pose(delta: float, moved: float, aim: Vector2, winding: String, wind: float
 			_rest_body()
 			var dig := _hit("drill") * 26.0 - _cock("drill") * 14.0
 			_put("drill", 0.0, Vector2(-dig, 0))
-			node.drill.material.set_shader_parameter("turn", t * (9.0 if broken.has("drill") else 26.0) * 0.5)
+			if not torn.has("drill"):
+				node.drill.material.set_shader_parameter("turn", t * 13.0)
 			_put("prop", 0.0)
 			node.prop.scale = Vector2(1.0, cos(t * 19.0)) / DATA.K
 		7:
@@ -184,15 +197,123 @@ func pose(delta: float, moved: float, aim: Vector2, winding: String, wind: float
 			_put("wingR", -flap)
 			_put("armL", sin(t * 1.6) * 0.08 + _cock("armL") * 0.2, Vector2(1, 0) * (_cock("armL") * 40.0 - _hit("armL") * 80.0))
 			_put("armR", sin(t * 1.6 + 2.2) * 0.08 - _cock("armR") * 0.2, Vector2(1, -0.3) * (_cock("armR") * 40.0 - _hit("armR") * 80.0))
-	# Wrecked weapons hang dark.
-	for part in CARRIER[id].keys():
+	for part in broken:
+		if not ruined.has(part):
+			_ruin(str(part))
+	for part in ruined:
+		ruined[part] = float(ruined[part]) + delta
+		for m in scars.get(part, []):
+			# Glows white-hot, then cools to a dull smoulder.
+			m.set_shader_parameter("w_heat", maxf(0.42, 1.0 - float(ruined[part]) * 0.16))
+
+## Swap a piece's plain skin for the torn-metal one, once.
+func _torn(n: String) -> ShaderMaterial:
+	if torn.has(n):
+		return torn[n]
+	var s: Sprite2D = node[n]
+	var m: ShaderMaterial
+	if id == 8 and n == "body":
+		m = s.material
+	else:
+		m = ShaderMaterial.new()
+		m.shader = load("res://scenes/vfx/wreck.gdshader")
+		s.material = m
+	_place(m, n)
+	s.set_meta("torn", true)
+	torn[n] = m
+	return m
+
+func _place(m: ShaderMaterial, n: String) -> void:
+	m.set_shader_parameter("w_from", (row[n][1] as Rect2).position)
+	m.set_shader_parameter("w_base", (row[n][2] as Vector2) - (row[n][3] as Vector2))
+	m.set_shader_parameter("w_grow", 1.0 / DATA.K)
+
+func _ruin(part: String) -> void:
+	ruined[part] = 0.0
+	scars[part] = []
+	if id != 4 and CARRIER[id].has(part):
 		var n := str(CARRIER[id][part])
-		if broken.has(part) and not (id == 4 or n == "tail3"):
-			node[n].self_modulate = Color(0.42, 0.38, 0.36)
-			if n == "arm1" or n == "arm2" or n == "arm3":
-				node[n + "u"].self_modulate = Color(0.55, 0.5, 0.48)
-			if part == "wing":
-				node.wingR.self_modulate = Color(0.42, 0.38, 0.36)
+		_snap(part, n)
+		if part == "wing":
+			_snap(part, "wingR")
+		return
+	# Built into a bigger piece: blow the plating open instead.
+	var n := str(CARRIER[id].get(part, "body"))
+	var m := _torn(n)
+	var list: Array = holes.get(n, [])
+	for h in BLOWN.get(id, {}).get(part, [spots.get(part, Vector4(530, 330, 50, 40))]):
+		if list.size() < 4:
+			list.append(h)
+	holes[n] = list
+	var packed := PackedVector4Array(list)
+	packed.resize(4)
+	m.set_shader_parameter("w_hole", packed)
+	m.set_shader_parameter("w_holes", list.size())
+	scars[part].append(m)
+	var h0: Vector4 = list[-1]
+	stumps[part] = Vector2(h0.x, h0.y)
+
+## Break a limb in two: the stump stays on the machine, the rest drops.
+func _snap(part: String, n: String) -> void:
+	var joint: Vector2 = rest[n]
+	var size: Vector2 = (row[n][1] as Rect2).size / DATA.K
+	var corner: Vector2 = joint - (row[n][3] as Vector2)
+	var out := corner + size * 0.5 - joint
+	var far := out.length() * 0.85
+	if out.length() < maxf(size.x, size.y) * 0.2:
+		out = Vector2.LEFT
+		far = size.x * 0.14
+	var cut := Vector4(joint.x, joint.y, out.angle(), far)
+	var m := _torn(n)
+	m.set_shader_parameter("w_cut", cut)
+	scars[part].append(m)
+	if not stumps.has(part):
+		stumps[part] = joint + out.normalized() * far
+	_drop(n, cut, size, corner)
+
+func _drop(n: String, cut: Vector4, size: Vector2, corner: Vector2) -> void:
+	var boss := get_parent()
+	var field := boss.get_parent() if boss else null
+	if field == null:
+		return
+	var src: Sprite2D = node[n]
+	var d := Vector2.from_angle(cut.z)
+	var side := Vector2(-d.y, d.x)
+	# Middle of what came off, in the painting.
+	var reach := (absf(d.x) * size.x + absf(d.y) * size.y) * 0.5 + (corner + size * 0.5 - Vector2(cut.x, cut.y)).dot(d)
+	var mid := Vector2(cut.x, cut.y) + d * (cut.w + reach) * 0.5
+	var c: Node2D = preload("res://scenes/bosses/boss_chunk.gd").new()
+	c.mat = ShaderMaterial.new()
+	c.mat.shader = load("res://scenes/vfx/wreck.gdshader")
+	_place(c.mat, n)
+	c.mat.set_shader_parameter("w_cut", cut)
+	c.mat.set_shader_parameter("w_side", -1.0)
+	c.mat.set_shader_parameter("w_heat", 1.0)
+	var s := Sprite2D.new()
+	s.texture = src.texture
+	s.region_enabled = true
+	s.region_rect = src.region_rect
+	s.centered = false
+	s.offset = -(row[n][3] as Vector2) * DATA.K
+	s.position = -(mid - (rest[n] as Vector2)) * scale.x
+	s.scale = src.scale * scale.x
+	s.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	s.material = c.mat
+	c.skin = s
+	c.add_child(s)
+	c.z_index = 4
+	c.rotation = src.global_rotation
+	c.flat = -cut.z
+	c.low = clampf((absf(side.x) * size.x + absf(side.y) * size.y) * 0.4 * scale.x, 5.0, 36.0)
+	c.floor_y = boss.home.y + 2.0
+	c.vel = Vector2(d.x * 70.0 + randf_range(-30, 30), randf_range(-190, -120))
+	c.spin = randf_range(1.6, 3.4) * (1.0 if randf() < 0.5 else -1.0)
+	field.add_child(c)
+	c.global_position = src.global_transform * ((mid - (rest[n] as Vector2)) * DATA.K)
+
+## Where the break is now, for sparks and smoke.
+func stump(part: String) -> Vector2:
+	return follow(part, stumps.get(part, Vector2(530, 330)))
 
 func fired(part: String) -> void:
 	strike[part] = 1.0
@@ -272,3 +393,5 @@ func set_flash(v: float) -> void:
 		node.drill.material.set_shader_parameter("flash", v)
 	if id == 8:
 		node.body.material.set_shader_parameter("flash", v)
+	for n in torn:
+		torn[n].set_shader_parameter("flash", v)

@@ -54,17 +54,17 @@ func _unit() -> float:
 func _layout() -> Dictionary:
 	var s := get_viewport_rect().size
 	var u := _unit()
-	var y := s.y - maxf(safe.w, 10.0) - 28.0 * u
+	var ground := s.y - maxf(safe.w, 10.0)
 	var x := s.x - maxf(safe.z, 18.0)
 	var out := {}
-	var row := [["shoot", 27.0], ["jump", 27.0], ["dash", 22.0], ["switch", 19.0], ["lock", 19.0]]
+	var row := [["shoot", 40.0], ["jump", 36.0], ["dash", 22.0], ["switch", 18.0], ["lock", 18.0]]
 	if GameManager.chars.size() > 1:
 		row.append(["revive", 19.0])
 	for item in row:
 		var r: float = float(item[1]) * u
-		out[item[0]] = Vector3(x - r, y, r)
-		x -= r * 2.0 + 9.0 * u
-	out["pause"] = Vector3(s.x * 0.5, s.y - maxf(safe.w, 10.0) - 17.0 * u, 15.0 * u)
+		out[item[0]] = Vector3(x - r, ground - r, r)
+		x -= r * 2.0 + 7.0 * u
+	out["pause"] = Vector3(s.x * 0.465, ground - 15.0 * u, 14.0 * u)
 	return out
 
 func _input(event: InputEvent) -> void:
@@ -125,15 +125,19 @@ func _slide(pos: Vector2, pointer: int) -> void:
 
 func _stick_zone() -> Rect2:
 	var s := get_viewport_rect().size
-	return Rect2(safe.x, s.y * 0.28, s.x * 0.46, s.y * 0.7)
+	return Rect2(safe.x, s.y * 0.28, s.x * 0.43 - safe.x, s.y * 0.7)
 
 func _hit_button(pos: Vector2) -> String:
 	var lay: Dictionary = _layout()
+	var best := ""
+	var near := 1.16
 	for k in lay.keys():
 		var c: Vector3 = lay[k]
-		if pos.distance_to(Vector2(c.x, c.y)) <= c.z * 1.16:
-			return str(k)
-	return ""
+		var d := pos.distance_to(Vector2(c.x, c.y)) / c.z
+		if d <= near:
+			near = d
+			best = str(k)
+	return best
 
 func _move_stick(pos: Vector2) -> void:
 	var d := pos - stick_origin
@@ -168,6 +172,10 @@ func _set_button(name: String, down: bool) -> void:
 func _draw() -> void:
 	if not visible:
 		return
+	# Out of the way while someone is talking; touches are ignored then anyway.
+	for d in get_tree().get_nodes_in_group("dialogue"):
+		if d.visible:
+			return
 	var s := get_viewport_rect().size
 	var u := _unit()
 	var rest := Vector2(maxf(safe.x, 18.0) + 42.0 * u, s.y - maxf(safe.w, 10.0) - 36.0 * u)

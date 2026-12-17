@@ -460,7 +460,7 @@ func _help(box: Control) -> void:
 		"切換武器　I、Q、手把 Y",
 		"救援隊友　靠近後按住 E、F 約 2 秒",
 		"暫停　Esc、P、手把 Start、手機下方中央的暫停鍵",
-		"手機請橫向。左側搖桿，右下角按鈕如下：",
+		"手機請橫向。左側搖桿，右下角按鍵：",
 	]
 	for line in lines:
 		if not NetworkManager.ENABLED:
