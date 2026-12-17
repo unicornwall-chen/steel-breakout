@@ -1,5 +1,8 @@
 extends Control
 
+const ICONS := preload("res://scenes/ui/touch_icons.gd")
+const STICK := 34.0
+
 var stick_pointer := -999
 var stick_origin := Vector2.ZERO
 var held := {}
@@ -67,22 +70,23 @@ func _read_safe() -> void:
 		float(data[3]) * view.y / float(win.y)
 	)
 
+## Everything sits in the strip of floor along the bottom edge, clear of the action.
+## Each entry is a circle: centre x, centre y, radius.
 func _layout() -> Dictionary:
 	var s := get_viewport_rect().size
 	var u := s.y / 360.0
-	var right := s.x - maxf(safe.z, 18)
-	var cy := s.y * 0.58
-	var lay := {
-		"shoot": Rect2(right - 96 * u, cy - 34 * u, 86 * u, 86 * u),
-		"jump": Rect2(right - 176 * u, cy - 86 * u, 66 * u, 66 * u),
-		"dash": Rect2(right - 176 * u, cy + 18 * u, 66 * u, 66 * u),
-		"lock": Rect2(right - 96 * u, cy - 108 * u, 64 * u, 46 * u),
-		"switch": Rect2(right - 250 * u, cy - 8 * u, 64 * u, 46 * u),
-		"pause": Rect2(right - 46 * u, 56 * u, 46 * u, 34 * u),
-	}
+	var y := s.y - maxf(safe.w, 10.0) - 28.0 * u
+	var x := s.x - maxf(safe.z, 18.0)
+	var out := {}
+	var row := [["shoot", 27.0], ["jump", 27.0], ["dash", 22.0], ["switch", 19.0], ["lock", 19.0]]
 	if GameManager.chars.size() > 1:
-		lay["revive"] = Rect2(right - 250 * u, cy + 48 * u, 64 * u, 46 * u)
-	return lay
+		row.append(["revive", 19.0])
+	for item in row:
+		var r: float = float(item[1]) * u
+		out[item[0]] = Vector3(x - r, y, r)
+		x -= r * 2.0 + 9.0 * u
+	out["pause"] = Vector3(s.x * 0.5, s.y - maxf(safe.w, 10.0) - 17.0 * u, 15.0 * u)
+	return out
 
 func _input(event: InputEvent) -> void:
 	if not visible:
@@ -100,6 +104,8 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		if event.index == stick_pointer:
 			_move_stick(event.position)
+		else:
+			_slide(event.position, event.index)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_pointer(event.position, event.pressed, -1)
 	elif event is InputEventMouseMotion and stick_pointer == -1 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -118,13 +124,25 @@ func _pointer(pos: Vector2, down: bool, pointer: int) -> void:
 		return
 	var hit := _hit_button(pos)
 	if down and hit != "":
-		held[pointer] = hit
+		held[pointer] = [hit]
 		_set_button(hit, true)
 	elif not down:
-		var name := str(held.get(pointer, ""))
-		held.erase(pointer)
-		if name != "":
+		for name in held.get(pointer, []):
 			_set_button(name, false)
+		held.erase(pointer)
+
+## Rolling the thumb from fire onto jump or dash presses that too, without letting go of fire.
+func _slide(pos: Vector2, pointer: int) -> void:
+	if not held.has(pointer) or held[pointer].has("pause"):
+		return
+	var hit := _hit_button(pos)
+	for name in held[pointer].duplicate():
+		if name != hit and name != "shoot":
+			_set_button(name, false)
+			held[pointer].erase(name)
+	if hit != "" and hit != "pause" and not held[pointer].has(hit):
+		held[pointer].append(hit)
+		_set_button(hit, true)
 
 func _stick_zone() -> Rect2:
 	var s := get_viewport_rect().size
@@ -133,13 +151,14 @@ func _stick_zone() -> Rect2:
 func _hit_button(pos: Vector2) -> String:
 	var lay: Dictionary = _layout()
 	for k in lay.keys():
-		if (lay[k] as Rect2).grow(6).has_point(pos):
+		var c: Vector3 = lay[k]
+		if pos.distance_to(Vector2(c.x, c.y)) <= c.z * 1.16:
 			return str(k)
 	return ""
 
 func _move_stick(pos: Vector2) -> void:
 	var d := pos - stick_origin
-	var reach := 58.0 * get_viewport_rect().size.y / 360.0
+	var reach := STICK * get_viewport_rect().size.y / 360.0
 	if d.length() > reach:
 		d = d.normalized() * reach
 	InputConfig.stick = d / reach
@@ -175,31 +194,18 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, s.x, s.y), Color(0, 0, 0, 0.45))
 		_text(Vector2(s.x * 0.5 - 90, s.y * 0.5), "請將手機轉為橫向", 20, Color(0.95, 0.9, 0.8))
 		return
-	var zone := _stick_zone()
-	var u := get_viewport_rect().size.y / 360.0
-	var origin := stick_origin if stick_pointer != -999 else zone.position + Vector2(90 * u, zone.size.y * 0.55)
-	draw_arc(origin, 58 * u, 0, TAU, 32, Color(1, 1, 1, 0.18), 2.0)
-	var knob := origin + InputConfig.stick * 58.0 * u
-	draw_circle(knob, 22 * u, Color(0.85, 0.7, 0.4, 0.35))
-	var names := {"shoot": "射擊", "jump": "跳躍", "dash": "推進", "lock": "鎖定", "switch": "切換", "revive": "救援", "pause": "暫停"}
+	var u := s.y / 360.0
+	var rest := Vector2(maxf(safe.x, 18.0) + 42.0 * u, s.y - maxf(safe.w, 10.0) - 36.0 * u)
+	var origin := stick_origin if stick_pointer != -999 else rest
+	ICONS.stick(self, origin, STICK * u, InputConfig.stick)
+	var down := {"shoot": InputConfig.touch_shoot, "jump": InputConfig.touch_jump, "dash": InputConfig.touch_dash, "lock": InputConfig.touch_lock, "revive": InputConfig.touch_revive}
+	for names in held.values():
+		for n in names:
+			down[n] = true
 	var lay: Dictionary = _layout()
 	for k in lay.keys():
-		var r: Rect2 = lay[k]
-		var on := false
-		match str(k):
-			"shoot":
-				on = InputConfig.touch_shoot
-			"jump":
-				on = InputConfig.touch_jump
-			"dash":
-				on = InputConfig.touch_dash
-			"lock":
-				on = InputConfig.touch_lock
-			"revive":
-				on = InputConfig.touch_revive
-		draw_rect(r, Color(0.12, 0.1, 0.08, 0.55 if not on else 0.8))
-		draw_rect(r, Color(0.83, 0.7, 0.45, 0.9), false, 2.0)
-		_text(r.position + Vector2(12, r.size.y * 0.5 + 8), str(names[k]), int(18 * get_viewport_rect().size.y / 360.0), Color(0.96, 0.93, 0.86))
+		var c: Vector3 = lay[k]
+		ICONS.button(self, str(k), Vector2(c.x, c.y), c.z, bool(down.get(k, false)))
 
 func _text(at: Vector2, text: String, size: int, color: Color) -> void:
 	draw_string(get_theme_default_font(), at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)

@@ -118,6 +118,27 @@ body {
 #status-progress::-webkit-progress-bar { background: #141820; }
 #status-progress::-webkit-progress-value { background: #e2b15a; }
 #status-progress::-moz-progress-bar { background: #e2b15a; }
+#start-gate {
+	display: none;
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	align-items: center;
+	justify-content: center;
+	background: rgba(6, 7, 10, 0.55);
+	cursor: pointer;
+}
+#start-gate div {
+	padding: 18px 44px;
+	border: 2px solid #d4b483;
+	border-radius: 10px;
+	background: rgba(12, 14, 18, 0.85);
+	color: #f2efe6;
+	font: 600 24px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+	letter-spacing: 0.12em;
+	animation: start-pulse 1.4s ease-in-out infinite;
+}
+@keyframes start-pulse { 50% { border-color: #fff0c8; box-shadow: 0 0 24px rgba(226, 177, 90, 0.6); } }
 #rotate-hint {
 	position: absolute;
 	left: 0; right: 0; bottom: calc(10% - 8px);
@@ -138,6 +159,8 @@ body {
 		<noscript>
 			Your browser does not support JavaScript.
 		</noscript>
+
+		<div id="start-gate"><div>點一下畫面開始</div></div>
 
 		<div id="status">
 			<img id="status-splash" class="$GODOT_SPLASH_CLASSES" src="$GODOT_SPLASH" alt="">
@@ -176,9 +199,41 @@ function steelUnlockAudio() {
 		}
 	} catch (err) {}
 }
-["pointerdown", "touchstart", "keydown"].forEach(function (name) {
+// Phones only count the END of a tap as permission to play sound, so listen for that too.
+["pointerdown", "pointerup", "touchstart", "touchend", "click", "keydown"].forEach(function (name) {
 	window.addEventListener(name, steelUnlockAudio, true);
 });
+// Coming back from another app leaves the sound suspended.
+document.addEventListener("visibilitychange", function () {
+	if (!document.hidden) steelUnlockAudio();
+});
+// iPhone: play even when the ring/silent switch is on silent.
+try {
+	if (navigator.audioSession) navigator.audioSession.type = "playback";
+} catch (err) {}
+
+// Browsers refuse to start sound before the first tap. If that happens here, ask for the tap
+// straight away so the title music starts with the title screen.
+function steelStartGate() {
+	var tries = 0;
+	(function check() {
+		var ctx = window.__steelAudio;
+		if (ctx && ctx.state === "running") return;
+		if (++tries < 4) { steelUnlockAudio(); setTimeout(check, 120); return; }
+		var gate = document.getElementById("start-gate");
+		gate.style.display = "flex";
+		function go(ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			steelUnlockAudio();
+			gate.remove();
+			window.removeEventListener("keydown", go, true);
+			document.getElementById("canvas").focus();
+		}
+		gate.addEventListener("click", go);
+		window.addEventListener("keydown", go, true);
+	})();
+}
 		</script>
 		<script src="$GODOT_URL"></script>
 		<script>
@@ -285,6 +340,7 @@ const engine = new Engine(GODOT_CONFIG);
 			},
 		}).then(() => {
 			setStatusMode('hidden');
+			steelStartGate();
 		}, displayFailureNotice);
 	}
 }());

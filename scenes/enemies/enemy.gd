@@ -25,10 +25,14 @@ var flash_mat: ShaderMaterial
 var smoke: CPUParticles2D
 var stage_ref: Node = null
 var laser: Line2D
+var rig: Node2D
+var aim_dir := Vector2.LEFT
+var last_x := 0.0
+var pace := 0.0
+var gone := 0.0
 var chest := Vector2(230, 240)
 var muzzle_px := Vector2(8, 118)
 var feet_y := 508.0
-const AAA_TROOP: Texture2D = preload("res://assets/aaa/enemy_trooper.png")
 const AAA_BUNKER: Texture2D = preload("res://assets/aaa/enemy_bunker.png")
 const AAA_SNIPER: Texture2D = preload("res://assets/aaa/enemy_sniper.png")
 const AAA_DRONE: Texture2D = preload("res://assets/aaa/enemy_drone.png")
@@ -86,17 +90,13 @@ func _use_aaa() -> bool:
 	return kind == "trooper" or kind == "sniper" or kind == "elite" or kind == "turret" or kind == "drone"
 
 func _paint_trooper() -> void:
-	var scale := 62.0 / 505.0
-	if kind == "elite":
-		scale *= 1.12
-	chest = Vector2(230, 240)
-	muzzle_px = Vector2(8, 118)
-	feet_y = 508.0
-	sprite.texture = AAA_TROOP
-	sprite.centered = true
-	sprite.offset = Vector2(419, 512) * 0.5 - chest
-	sprite.scale = Vector2(scale, scale)
-	_flash_on(sprite)
+	sprite.visible = false
+	rig = preload("res://scenes/vfx/hero_rig.gd").new()
+	add_child(rig)
+	rig.setup("trooper", 1.14 if kind == "elite" else 1.02)
+	rig.phase = randf()
+	rig.pose("idle", 0.0, 0.0, 0.0, Vector2(facing, 0), facing, 0.0, 0.0)
+	last_x = global_position.x
 
 func _paint_sniper() -> void:
 	var scale := 52.0 / 500.0
@@ -150,6 +150,7 @@ func host_tick(stage, delta: float, players: Array) -> void:
 	if not active:
 		return
 	facing = -1 if target.global_position.x < global_position.x else 1
+	aim_dir = _aim(target)
 	var rate := float(GameManager.diff().fire)
 	fire -= delta
 	match kind:
@@ -247,6 +248,8 @@ func hurt(amount: float) -> bool:
 	return false
 
 func _muzzle() -> Vector2:
+	if rig:
+		return global_position + rig.muzzle()
 	if not aaa or sprite == null:
 		return global_position + Vector2(0, -18)
 	var local := (muzzle_px - chest) * sprite.scale
@@ -275,6 +278,9 @@ func _process(delta: float) -> void:
 func _aaa_tick(delta: float) -> void:
 	kick = maxf(0.0, kick - delta * 5.0)
 	flash_t = maxf(0.0, flash_t - delta)
+	if rig:
+		_rig_tick(delta)
+		return
 	var bob := 0.0
 	if kind == "drone" and not dead:
 		bob = sin(clock * 2.4) * 6.0
@@ -308,6 +314,25 @@ func _aaa_tick(delta: float) -> void:
 		modulate = Color(0.35, 0.3, 0.28, modulate.a)
 		modulate.a = move_toward(modulate.a, 0.0, delta * 1.4)
 		position.y += 18.0 * delta
+		if modulate.a <= 0.02:
+			queue_free()
+	else:
+		modulate = Color.WHITE
+
+func _rig_tick(delta: float) -> void:
+	pace = lerpf(pace, (global_position.x - last_x) / maxf(delta, 0.001), clampf(delta * 9.0, 0.0, 1.0))
+	last_x = global_position.x
+	var kind_now := "dead" if dead else "run"
+	var look := aim_dir if active and signf(aim_dir.x) == float(facing) else Vector2(facing, 0)
+	rig.pose(kind_now, delta, pace, 0.0, look, facing, kick, 0.0)
+	rig.set_flash(clampf(flash_t * 12.0, 0.0, 1.0))
+	if smoke:
+		smoke.emitting = hp < max_hp * 0.5 or dead
+		smoke.position = Vector2(0, -10 if dead else -26)
+	if dead:
+		# Fall first, then fade.
+		gone += delta
+		modulate = Color(0.45, 0.4, 0.38, clampf(1.6 - gone * 1.3, 0.0, 1.0))
 		if modulate.a <= 0.02:
 			queue_free()
 	else:

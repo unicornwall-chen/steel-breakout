@@ -63,21 +63,11 @@ func _on_mode(mode: String) -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE if mode == "play" else Control.MOUSE_FILTER_STOP
 	add_child(root)
-	if mode == "intro":
-		var intro := preload("res://scenes/ui/studio_intro.gd").new()
-		intro.set_anchors_preset(Control.PRESET_FULL_RECT)
-		intro.offset_left = 0.0
-		intro.offset_top = 0.0
-		intro.offset_right = 0.0
-		intro.offset_bottom = 0.0
-		intro.mouse_filter = Control.MOUSE_FILTER_STOP
-		root.add_child(intro)
-		return
 	if mode == "play":
 		return
 	if mode == "title" or mode == "character" or mode == "difficulty" or mode == "stages" or mode == "lobby" or mode == "manual" or mode == "settings" or mode == "help" or mode == "credits":
 		AudioManager.play_music("mus_title")
-		if prev != "intro":
+		if prev != mode:
 			AudioManager.play_sfx("sfx_ui_move")
 	if mode == "title":
 		_title_screen()
@@ -120,8 +110,8 @@ func _column() -> Control:
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var col := VBoxContainer.new()
-	col.custom_minimum_size = Vector2(780, 0)
-	col.add_theme_constant_override("separation", 8)
+	col.custom_minimum_size = Vector2(1120, 0)
+	col.add_theme_constant_override("separation", 12)
 	center.add_child(col)
 	return center
 
@@ -142,11 +132,12 @@ func _title_screen() -> void:
 	box.anchor_right = 0.5
 	box.anchor_top = 1.0
 	box.anchor_bottom = 1.0
-	box.offset_left = -300
-	box.offset_right = 300
-	box.offset_top = -430
+	box.offset_left = -430
+	box.offset_right = 430
+	box.offset_top = -416
 	box.offset_bottom = -36
-	box.add_theme_constant_override("separation", 10)
+	box.alignment = BoxContainer.ALIGNMENT_END
+	box.add_theme_constant_override("separation", 14)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(box)
 	if GameManager.notice != "":
@@ -154,10 +145,21 @@ func _title_screen() -> void:
 	_button(box, "單人出擊", func(): GameManager.go("difficulty"))
 	if NetworkManager.ENABLED:
 		_button(box, "多人連線", func(): GameManager.go("lobby"))
-	_button(box, "關卡選擇", func(): GameManager.go("stages"))
-	_button(box, "操作說明", func(): GameManager.go("help"))
-	_button(box, "設定", func(): GameManager.go("settings"))
-	_button(box, "製作人員", func(): GameManager.go("credits"))
+	var grid := _grid(box)
+	_button(grid, "關卡選擇", func(): GameManager.go("stages"))
+	_button(grid, "操作說明", func(): GameManager.go("help"))
+	_button(grid, "設定", func(): GameManager.go("settings"))
+	_button(grid, "製作人員", func(): GameManager.go("credits"))
+
+## Two buttons per row, so large buttons still fit on a phone held sideways.
+func _grid(parent: Node) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
+	parent.add_child(grid)
+	return grid
 
 func _title(box: Control) -> void:
 	_title_screen()
@@ -247,7 +249,7 @@ func _character(box: Control) -> void:
 		_label(names, arts[id][2], 12, LINE)
 		var body := TextureRect.new()
 		body.texture = load(arts[id][1])
-		body.custom_minimum_size = Vector2(280, 390)
+		body.custom_minimum_size = Vector2(240, 250)
 		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		body.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		body.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -275,14 +277,14 @@ func _stages(box: Control) -> void:
 			_on_mode("stages")
 		)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(540, 220)
+	scroll.custom_minimum_size = Vector2(1120, 500)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	col.add_child(scroll)
-	var list := VBoxContainer.new()
-	scroll.add_child(list)
+	var list := _grid(scroll)
 	for i in 10:
 		var id := i + 1
 		var st: Dictionary = StageCatalog.stage(id)
-		_button(list, "%s　頭目「%s」" % [st.title, st.boss], func():
+		_button(list, "%s\n頭目「%s」" % [st.title, st.boss], func():
 			GameManager.selected_char = GameManager.selected_char
 			GameManager.start_solo(id, true)
 		)
@@ -394,8 +396,9 @@ func _manual(box: Control) -> void:
 	_button(col, "返回大廳", func(): GameManager.go("lobby"))
 
 func _settings(box: Control) -> void:
-	var col := _inner(box)
-	_label(col, "設定", 28, AMBER)
+	var outer := _inner(box)
+	_label(outer, "設定", 28, AMBER)
+	var col := _grid(outer)
 	_button(col, "音樂　%d%%" % int(SaveData.music * 100.0), func():
 		SaveData.music = 0.0 if SaveData.music > 0.95 else SaveData.music + 0.15
 		SaveData.save_data()
@@ -427,8 +430,8 @@ func _settings(box: Control) -> void:
 		SaveData.save_data()
 		_on_mode("settings")
 	)
-	_label(col, "流暢模式鎖定較低解析度，適合手機。精緻模式保留較清晰的畫面。", 12, LINE)
-	_button(col, "返回", func(): GameManager.go("title"))
+	_label(outer, "流暢模式鎖定較低解析度，適合手機。精緻模式保留較清晰的畫面。", 12, LINE)
+	_button(outer, "返回", func(): GameManager.go("title"))
 
 func _help(box: Control) -> void:
 	var col := _inner(box)
@@ -441,15 +444,15 @@ func _help(box: Control) -> void:
 		"戰術推進　L、手把 B / R1　　1.5 秒冷卻，開場短暫無敵",
 		"切換武器　I、Q、手把 Y",
 		"救援隊友　靠近後按住 E、F 約 2 秒",
-		"暫停　Esc、P、手把 Start、手機右上角暫停鍵",
-		"手機請橫向。左側搖桿，右側射擊、跳躍、推進、鎖定、切換、救援。",
+		"暫停　Esc、P、手把 Start、手機下方中央的暫停鍵",
+		"手機請橫向。左側搖桿，右下角按鈕如下：",
 	]
 	for line in lines:
 		if not NetworkManager.ENABLED:
 			if line.begins_with("救援隊友"):
 				continue
-			line = line.replace("、救援。", "。")
 		_label(col, line, 13, PAPER)
+	col.add_child(preload("res://scenes/ui/touch_legend.gd").new())
 	_button(col, "返回", func(): GameManager.go("title"))
 
 func _credits(box: Control) -> void:
@@ -526,7 +529,7 @@ func _inner(box: Control) -> VBoxContainer:
 func _label(parent: Node, text: String, size: int, color: Color) -> Label:
 	var lab := Label.new()
 	lab.text = text
-	lab.add_theme_font_size_override("font_size", int(size * 2.05))
+	lab.add_theme_font_size_override("font_size", maxi(28, int(size * 2.2)))
 	lab.add_theme_color_override("font_color", color)
 	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -536,12 +539,14 @@ func _label(parent: Node, text: String, size: int, color: Color) -> Label:
 func _button(parent: Node, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(0, 64)
-	b.add_theme_font_size_override("font_size", 28)
+	b.custom_minimum_size = Vector2(0, 112)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 40 if text.length() < 12 else 32)
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(0.07, 0.08, 0.1, 0.78 if page == "title" else 1.0)
 	normal.border_color = LINE
-	normal.set_border_width_all(1)
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(8)
 	normal.set_content_margin_all(6)
 	var hover := normal.duplicate()
 	hover.bg_color = Color(0.2, 0.16, 0.1)
