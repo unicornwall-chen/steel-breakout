@@ -142,10 +142,14 @@ func _column() -> Control:
 func _title_screen() -> void:
 	var bg := TextureRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.texture = load("res://assets/aaa/title_bg.jpg")
+	bg.texture = load("res://assets/aaa/title_bg_live.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var live := ShaderMaterial.new()
+	live.shader = load("res://scenes/ui/title_live.gdshader")
+	live.set_shader_parameter("fx_mask", load("res://assets/aaa/title_fx_mask.png"))
+	bg.material = live
 	root.add_child(bg)
 	var frame := preload("res://scenes/ui/title_frame.gd").new()
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
