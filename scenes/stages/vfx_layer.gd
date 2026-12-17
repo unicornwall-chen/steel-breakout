@@ -149,7 +149,7 @@ func _draw_telegraph() -> void:
 		draw_line(q, origin, Color(1, 0.35, 0.1, pulse * 0.45), 1.0)
 	if kind == "rain":
 		var home := Vector2(boss.get("home"))
-		var base := home.x - 160.0
+		var base := float(boss.attack.get("rain_x", home.x - 160.0))
 		for i in 5:
 			var x := base + float(i) * 52.0
 			draw_line(Vector2(x, home.y - 6), Vector2(x, home.y - 90), Color(1, 0.12, 0.08, pulse * 0.85), 1.8)

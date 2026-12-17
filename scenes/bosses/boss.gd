@@ -16,12 +16,14 @@ var intro := 0.0
 var display_name := ""
 var class_name_zh := ""
 var core_name := ""
-var skin: Sprite2D
-var skin_base := Vector2.ZERO
+var rig: Node2D
+var last_x := 0.0
+var vel_x := 0.0
+var engaged := false
+var look := Vector2.LEFT
+var step_at := 0
 var skin_fit := 1.0
 var skin_center := Vector2.ZERO
-var flash_mat: ShaderMaterial
-var step_latch := false
 var just_broke := false
 var break_at := Vector2.ZERO
 var smokers := {}
@@ -142,13 +144,21 @@ func _parts(id: int, mul: float, names: Array) -> Array:
 
 func _process(delta: float) -> void:
 	queue_redraw()
-	if skin == null:
+	if rig == null:
 		return
-	var stomp := pow(absf(sin(bob * 2.1)), 0.65)
-	skin.position = skin_base + Vector2(sin(bob * 2.1) * 1.5, -6.0 * (1.0 - stomp))
-	skin.rotation = sin(bob * 2.1) * 0.012
-	if flash_mat:
-		flash_mat.set_shader_parameter("flash", clampf(flash * 4.2, 0.0, 0.78))
+	var broken := {}
+	for p in parts:
+		if p.dead:
+			broken[str(p.id)] = true
+	var winding := str(attack.get("part", "")) if wind > 0.0 else ""
+	rig.pose(delta, (global_position.x - last_x) / skin_fit, look, winding, 1.0 if wind > 0.0 else 0.0, phase == 2, broken)
+	last_x = global_position.x
+	rig.set_flash(clampf(flash * 4.2, 0.0, 0.78))
+	for p in parts:
+		if p.has("spot"):
+			# Hit boxes ride on the piece that carries the weapon.
+			var size: Vector2 = (p.rect as Rect2).size
+			p.rect = Rect2(rig.position + rig.follow(str(p.id), p.spot) * skin_fit - size * 0.5, size)
 	for p in parts:
 		var sm: CPUParticles2D = _smoker(p)
 		var hurt := bool(p.dead) or float(p.hp) < float(p.max) * 0.55
@@ -181,23 +191,7 @@ func host_tick(stage, delta: float, players: Array) -> void:
 	if intro > 0.0:
 		intro -= delta
 		return
-	if lunge > 0.0:
-		lunge -= delta
-		global_position.x = home.x + sin(lunge * 9.0) * -70.0
-	else:
-		global_position.x = move_toward(global_position.x, home.x, 80.0 * delta)
-	if skin != null:
-		var wave := sin(bob * (1.15 if phase == 1 else 1.9))
-		global_position.y = home.y + wave * 8.0
-		if wave < -0.86 and not step_latch:
-			step_latch = true
-			stage.shake = maxf(float(stage.shake), 0.32)
-			stage.puff(global_position + Vector2(-78, -2))
-			stage.puff(global_position + Vector2(86, -2))
-		elif wave > -0.15:
-			step_latch = false
-	else:
-		global_position.y = home.y + sin(bob * (1.4 if phase == 1 else 2.4)) * (4.0 if stage_id != 8 else 10.0)
+	_travel(stage, delta, players)
 	if wind > 0.0:
 		if GameManager.demo_telegraph:
 			wind = maxf(wind, 0.46)
@@ -206,9 +200,56 @@ func host_tick(stage, delta: float, players: Array) -> void:
 			if wind <= 0.0:
 				_release(stage, players)
 		return
+	if not engaged:
+		return
 	gap -= delta
 	if gap <= 0.0:
 		_begin(stage, players)
+
+## Walking speed in px/s. The rail cannon is bolted down and only swings its barrel.
+const PACE := {1: 62.0, 2: 84.0, 3: 110.0, 4: 0.0, 5: 72.0, 6: 90.0, 7: 64.0, 8: 76.0, 9: 70.0, 10: 80.0}
+## Height above the floor and drift for the ones that hang, swim or hover.
+const FLOAT := {5: [26.0, 20.0, 0.9], 6: [26.0, 22.0, 1.1], 10: [20.0, 18.0, 1.2]}
+const ENGAGE := 500.0
+const STANDOFF := 235.0
+
+func _travel(stage, delta: float, players: Array) -> void:
+	var tgt = _nearest(players)
+	var lo := home.x - (110.0 if stage_id == 5 else 300.0)
+	var hi := home.x + (90.0 if stage_id == 5 else 30.0)
+	var want := 0.0
+	if tgt != null:
+		look = (tgt.global_position + Vector2(0, -20)) - (global_position + Vector2(0, -90))
+		if absf(tgt.global_position.x - global_position.x) < ENGAGE or stage_id == 5:
+			engaged = true
+		if engaged:
+			# Press in close, then back off again: never parked in one spot.
+			var goal := clampf(tgt.global_position.x + STANDOFF + sin(bob * 0.75) * 175.0, lo, hi)
+			goal = minf(goal, hi - 45.0 - sin(bob * 1.1) * 45.0)
+			var gone := goal - global_position.x
+			if absf(gone) > 6.0:
+				want = signf(gone) * float(PACE.get(stage_id, 40.0)) * (1.35 if phase == 2 else 1.0) * clampf(absf(gone) / 40.0, 0.3, 1.0)
+	if wind > 0.0:
+		want = 0.0
+	if lunge > 0.0:
+		lunge -= delta
+		vel_x = -360.0
+	else:
+		vel_x = move_toward(vel_x, want, (900.0 if absf(vel_x) > 120.0 else 170.0) * delta)
+	global_position.x = clampf(global_position.x + vel_x * delta, lo, hi)
+	var lift := 0.0
+	if FLOAT.has(stage_id):
+		var f: Array = FLOAT[stage_id]
+		lift = float(f[0]) - sin(bob * float(f[2])) * float(f[1])
+	global_position.y = home.y - lift
+	# Heavy walkers thump when a foot comes down.
+	if rig != null and (stage_id == 1 or stage_id == 7 or stage_id == 9) and absf(vel_x) > 12.0:
+		var now := int(rig.walk * 2.0)
+		if now != step_at:
+			step_at = now
+			stage.shake = maxf(float(stage.shake), 0.3)
+			stage.puff(global_position + Vector2(-78, -2))
+			stage.puff(global_position + Vector2(86, -2))
 
 func _begin(stage, players: Array) -> void:
 	var weapons := living_weapons()
@@ -232,12 +273,10 @@ func _begin(stage, players: Array) -> void:
 	var tgt = _nearest(players)
 	if tgt != null:
 		aim = (tgt.global_position + Vector2(0, -18) - origin).normalized()
-	attack = {"kind": use.kind, "origin": origin, "aim": aim, "part": use.id}
+	attack = {"kind": use.kind, "origin": origin, "aim": aim, "part": use.id, "rain_x": global_position.x - 270.0}
 	if GameManager.demo_telegraph:
 		attack.kind = "laser"
 	AudioManager.play_sfx("sfx_boss_alarm", 0.9 if phase == 1 else 1.15)
-	if use.kind == "charge":
-		lunge = 0.01
 
 func _release(stage, players: Array) -> void:
 	if attack.is_empty():
@@ -246,6 +285,8 @@ func _release(stage, players: Array) -> void:
 	var origin: Vector2 = attack.origin
 	var aim: Vector2 = attack.aim
 	AudioManager.play_sfx("sfx_boss", 0.9)
+	if rig:
+		rig.fired(str(attack.part))
 	stage.muzzle_fx(origin, aim, Color(1, 0.62, 0.28))
 	match kind:
 		"burst":
@@ -260,14 +301,14 @@ func _release(stage, players: Array) -> void:
 			for i in 5:
 				stage.spawn_shot(origin, aim.rotated(-0.08 + i * 0.04) * 320.0, 0.8, false, false, false, 0.0, Color(1, 0.85, 0.45))
 		"slam":
-			var spot := origin + Vector2(-40 if origin.x > home.x else 40, 40)
+			var spot := origin + Vector2(-40, 40)
 			stage.warn_zone(spot, 54.0, 0.35)
 			stage.spawn_shot(spot + Vector2(0, -80), Vector2(0, 280), 1.3, false, false, false, 34.0, Color(1, 0.4, 0.2))
 		"laser":
 			for i in 8:
 				stage.spawn_shot(origin, aim * (360.0 + i * 8.0), 1.2, false, true, false, 0.0, Color(0.45, 0.85, 1))
 		"rain":
-			var base := home.x - 160.0
+			var base := float(attack.rain_x)
 			for i in (7 if phase == 2 else 5):
 				var x := base + i * 52.0
 				stage.spawn_shot(Vector2(x, home.y - 220), Vector2(0, 240), 1.1, false, false, false, 26.0, Color(1, 0.55, 0.2))
@@ -400,29 +441,18 @@ func _dress_aaa() -> void:
 	var spec: Dictionary = _skin_spec()
 	if spec.is_empty():
 		return
-	var path := str(spec.path)
-	if not ResourceLoader.exists(path):
-		return
-	var tex: Texture2D = load(path)
-	var tw := float(tex.get_width())
-	var th := float(tex.get_height())
+	var tex: Vector2 = preload("res://scenes/bosses/boss_rig_data.gd").SIZE[stage_id]
 	var foot_y := float(spec.foot)
-	var top_y := float(spec.top)
-	var content_h := maxf(32.0, foot_y - top_y)
-	skin_fit = minf(200.0 / content_h, 360.0 / maxf(32.0, tw))
-	skin_center = Vector2(tw, th) * 0.5
-	skin = Sprite2D.new()
-	skin.texture = tex
-	skin.centered = true
-	skin.scale = Vector2(skin_fit, skin_fit)
-	skin.position = Vector2(0, -(foot_y - skin_center.y) * skin_fit)
-	skin.show_behind_parent = true
-	skin.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	flash_mat = ShaderMaterial.new()
-	flash_mat.shader = load("res://scenes/vfx/hit_flash.gdshader")
-	skin.material = flash_mat
-	add_child(skin)
-	skin_base = skin.position
+	var content_h := maxf(32.0, foot_y - float(spec.top))
+	skin_fit = minf(200.0 / content_h, 360.0 / tex.x)
+	skin_center = tex * 0.5
+	rig = preload("res://scenes/bosses/boss_rig.gd").new()
+	rig.setup(stage_id)
+	rig.scale = Vector2(skin_fit, skin_fit)
+	rig.position = Vector2(-skin_center.x, -foot_y) * skin_fit
+	rig.show_behind_parent = true
+	add_child(rig)
+	last_x = global_position.x
 	spark_tex = load("res://assets/aaa/spark.png")
 	smoke_tex = load("res://assets/aaa/smoke.png")
 	var boxes: Dictionary = spec.boxes
@@ -430,17 +460,18 @@ func _dress_aaa() -> void:
 		if boxes.has(str(p.id)):
 			var box: Array = boxes[str(p.id)]
 			p.rect = _aaa_rect(box[0], box[1], box[2], box[3])
+			p.spot = Vector2(float(box[0]) + float(box[2]), float(box[1]) + float(box[3])) * 0.5
 
 func _aaa_rect(x0: float, y0: float, x1: float, y1: float) -> Rect2:
-	var a := (Vector2(x0, y0) - skin_center) * skin_fit + skin.position
-	var b := (Vector2(x1, y1) - skin_center) * skin_fit + skin.position
+	var a := Vector2(x0, y0) * skin_fit + rig.position
+	var b := Vector2(x1, y1) * skin_fit + rig.position
 	return Rect2(a, b - a)
 
 func _skin_spec() -> Dictionary:
 	match stage_id:
 		1:
 			return {
-				"path": "res://assets/aaa/boss_iron_spider.png", "foot": 618.0, "top": 6.0,
+				"foot": 618.0, "top": 6.0,
 				"boxes": {
 					"gun": [188, 8, 520, 168],
 					"pod": [648, 4, 888, 158],
@@ -450,7 +481,7 @@ func _skin_spec() -> Dictionary:
 			}
 		2:
 			return {
-				"path": "res://assets/aaa/boss_02_scorch_claw.png", "foot": 655.0, "top": 8.0,
+				"foot": 655.0, "top": 8.0,
 				"boxes": {
 					"clawL": [8, 300, 250, 620],
 					"clawR": [240, 420, 480, 655],
@@ -460,17 +491,17 @@ func _skin_spec() -> Dictionary:
 			}
 		3:
 			return {
-				"path": "res://assets/aaa/boss_03_iron_spine.png", "foot": 448.0, "top": 4.0,
+				"foot": 448.0, "top": 4.0,
 				"boxes": {
-					"ram": [0, 170, 210, 300],
-					"side": [180, 170, 540, 290],
+					"ram": [0, 280, 240, 370],
+					"side": [290, 200, 450, 290],
 					"aa": [490, 10, 730, 155],
 					"core": [470, 155, 690, 290],
 				},
 			}
 		4:
 			return {
-				"path": "res://assets/aaa/boss_04_sky_hammer.png", "foot": 555.0, "top": 8.0,
+				"foot": 555.0, "top": 8.0,
 				"boxes": {
 					"ringL": [0, 20, 180, 190],
 					"ringR": [240, 70, 450, 230],
@@ -481,7 +512,7 @@ func _skin_spec() -> Dictionary:
 			}
 		5:
 			return {
-				"path": "res://assets/aaa/boss_05_furnace_climber.png", "foot": 640.0, "top": 4.0,
+				"foot": 640.0, "top": 4.0,
 				"boxes": {
 					"arm1": [0, 70, 300, 260],
 					"arm2": [740, 30, 1055, 250],
@@ -493,7 +524,7 @@ func _skin_spec() -> Dictionary:
 			}
 		6:
 			return {
-				"path": "res://assets/aaa/boss_06_sub_drake.png", "foot": 310.0, "top": 8.0,
+				"foot": 310.0, "top": 8.0,
 				"boxes": {
 					"drill": [0, 80, 230, 240],
 					"torpL": [270, 90, 450, 210],
@@ -504,7 +535,7 @@ func _skin_spec() -> Dictionary:
 			}
 		7:
 			return {
-				"path": "res://assets/aaa/boss_07_magneto.png", "foot": 760.0, "top": 10.0,
+				"foot": 760.0, "top": 10.0,
 				"boxes": {
 					"armL": [0, 250, 360, 530],
 					"armR": [700, 280, 1050, 640],
@@ -514,7 +545,7 @@ func _skin_spec() -> Dictionary:
 			}
 		8:
 			return {
-				"path": "res://assets/aaa/boss_08_rock_eater.png", "foot": 415.0, "top": 6.0,
+				"foot": 415.0, "top": 6.0,
 				"boxes": {
 					"jaw": [0, 70, 240, 290],
 					"treadL": [160, 270, 460, 420],
@@ -525,18 +556,18 @@ func _skin_spec() -> Dictionary:
 			}
 		9:
 			return {
-				"path": "res://assets/aaa/boss_09_iron_archon.png", "foot": 800.0, "top": 10.0,
+				"foot": 800.0, "top": 10.0,
 				"boxes": {
-					"shL": [240, 10, 500, 170],
-					"shR": [680, 0, 1000, 170],
+					"shL": [500, 20, 690, 130],
+					"shR": [793, 0, 987, 110],
 					"blade": [0, 470, 420, 780],
-					"chest": [390, 240, 720, 490],
-					"core": [460, 300, 650, 480],
+					"chest": [540, 190, 760, 340],
+					"core": [555, 205, 680, 330],
 				},
 			}
 		10:
 			return {
-				"path": "res://assets/aaa/boss_10_forge_emperor.png", "foot": 530.0, "top": 8.0,
+				"foot": 530.0, "top": 8.0,
 				"boxes": {
 					"shell": [280, 50, 920, 510],
 					"armL": [0, 160, 300, 340],
@@ -570,7 +601,7 @@ func _smoker(p) -> CPUParticles2D:
 	return c
 
 func _draw() -> void:
-	if skin:
+	if rig:
 		_draw_spider()
 		return
 	var body := Color(0.22, 0.24, 0.27)

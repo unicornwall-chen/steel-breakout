@@ -1,5 +1,7 @@
 extends Control
 
+const ITEMS := preload("res://scenes/ui/item_icons.gd")
+
 var stage = null
 const PORTRAITS: Array[Texture2D] = [
 	preload("res://assets/aaa/hero_portrait.png"),
@@ -124,7 +126,10 @@ func _weapons(font: Font, local) -> void:
 		var box := Rect2(40, 184 + i * 46, 456, 40)
 		draw_rect(box, Color(0.16, 0.12, 0.06, 0.92) if active else Color(0.07, 0.075, 0.09, 0.88))
 		draw_rect(box, Color(0.95, 0.78, 0.4) if active else Color(0.4, 0.36, 0.28), false, 1.5 if active else 1.0)
-		_text(font, box.position + Vector2(14, 28), code, 22, Color(1, 0.86, 0.45) if active else Color(0.7, 0.66, 0.58))
+		if id >= 0:
+			ITEMS.icon(self, code, box.position + Vector2(29, 20), 15.0, ITEMS.tint(code) if active else Color(0.6, 0.58, 0.54))
+		else:
+			_text(font, box.position + Vector2(14, 28), code, 22, Color(0.7, 0.66, 0.58))
 		_text(font, box.position + Vector2(58, 28), name, 20, Color(0.97, 0.94, 0.88))
 
 func _status(font: Font, s: Vector2) -> void:

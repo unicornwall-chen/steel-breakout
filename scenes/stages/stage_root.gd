@@ -4,6 +4,7 @@ extends Node2D
 
 const TILE := 32.0
 const EYE_Y := 308.0
+const ITEMS := preload("res://scenes/ui/item_icons.gd")
 ## Seconds a player can stay under water before the armour takes a hit.
 const SOAK_MAX := 2.0
 
@@ -74,8 +75,6 @@ var plates: Array = []
 var water_node: Polygon2D
 var elev: AnimatableBody2D
 var bullet_tex: Texture2D
-var chip_tex: Texture2D
-var cap_tex: Texture2D
 var tel_tex: Texture2D
 var exp_tex: Texture2D
 var local_player = null
@@ -112,8 +111,6 @@ func _ready() -> void:
 
 func _textures() -> void:
 	bullet_tex = load("res://assets/sprites/bullets.png")
-	chip_tex = load("res://assets/sprites/chips.png")
-	cap_tex = load("res://assets/aaa/capsule_supply.png")
 	tel_tex = load("res://assets/sprites/telegraph.png")
 	exp_tex = load("res://assets/sprites/explosion.png")
 
@@ -1335,14 +1332,26 @@ func _follow_camera(delta: float) -> void:
 	if count == 0 and not players.is_empty():
 		focus = players[0].global_position
 		lead_x = focus.x
-	var want := Vector2(lead_x - 30.0, EYE_Y)
+	# Keep the player a third of the way in, so two thirds of the view is what lies ahead.
+	var want := Vector2(lead_x + view.x / 6.0, EYE_Y)
 	if vertical:
 		want = Vector2(map_w * TILE * 0.5, scroll_y)
 	if cam_lock and boss:
-		want = boss.global_position + Vector2(-40, -120)
+		var face_off := boss.global_position + Vector2(-40, -120)
+		if vertical or locked or count == 0:
+			want = face_off
+		else:
+			# Same framing while closing in, but never lose either fighter off the edge.
+			want = Vector2(minf(want.x, maxf(face_off.x, lead_x - 150.0)), face_off.y)
 	want.x = clampf(want.x, half.x, maxf(half.x, map_w * TILE - half.x))
 	want.y = clampf(want.y, half.y, maxf(half.y, map_h * TILE - half.y))
-	cam.global_position = cam.global_position.lerp(want, clampf(delta * 6.0, 0.0, 1.0))
+	if vertical:
+		cam.global_position = cam.global_position.lerp(want, clampf(delta * 6.0, 0.0, 1.0))
+	else:
+		# Faster than a dash, so in play the player never drifts; long moves still glide.
+		var far := absf(want.x - cam.global_position.x)
+		cam.global_position.x = move_toward(cam.global_position.x, want.x, maxf(760.0, far * 5.0 if far > 200.0 else 0.0) * delta)
+		cam.global_position.y = lerpf(cam.global_position.y, want.y, clampf(delta * 6.0, 0.0, 1.0))
 	var scale := PoolManager.shake_scale()
 	kick = kick.lerp(Vector2.ZERO, clampf(delta * 9.0, 0.0, 1.0))
 	if shake > 0.0 and scale > 0.0:
@@ -1437,15 +1446,8 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	for item in items:
-		var bob := sin(clock * 3.0 + float(item.bob)) * 4.0
-		var at: Vector2 = item.pos + Vector2(0, bob)
-		if str(item.kind) == "capsule" and cap_tex:
-			var flicker := 0.45 + sin(clock * 18.0) * 0.25
-			draw_circle(at + Vector2(30, 0), 8.0 + flicker * 3.0, Color(0.45, 0.75, 1, 0.35 * flicker))
-			draw_texture_rect(cap_tex, Rect2(at - Vector2(32, 11), Vector2(64, 23)), false)
-		elif chip_tex:
-			var idx := 4 if str(item.kind) == "armor" else _chip_index(str(item.code))
-			draw_texture_rect_region(chip_tex, Rect2(at - Vector2(12, 12), Vector2(24, 24)), Rect2(idx * 32, 0, 32, 32))
+		var bob := sin(clock * 3.0 + float(item.bob)) * 3.0
+		ITEMS.pickup(self, "armor" if str(item.kind) == "armor" else str(item.code), item.pos + Vector2(0, bob - 10.0), clock)
 	for r in rocks:
 		if r.falling:
 			draw_rect(Rect2(Vector2(r.pos) - Vector2(10, 10), Vector2(20, 20)), Color(0.35, 0.32, 0.3))
@@ -1454,17 +1456,6 @@ func _draw() -> void:
 			var x := (int(v.x) + 0.5) * TILE
 			var y := (int(v.y) + 0.2) * TILE
 			draw_rect(Rect2(Vector2(x - 8, y - 80), Vector2(16, 80)), Color(1, 0.35, 0.1, 0.45))
-
-func _chip_index(code: String) -> int:
-	match code:
-		"S":
-			return 1
-		"L":
-			return 2
-		"H":
-			return 3
-		_:
-			return 0
 
 func conveyor_at(world: Vector2) -> float:
 	var cell := terrain.local_to_map(world)
