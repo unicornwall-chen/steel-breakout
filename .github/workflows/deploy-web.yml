@@ -63,6 +63,7 @@ jobs:
           ./godot --headless --path . --export-release "Web" build/web/index.html
           test -f build/web/index.html
           touch build/web/.nojekyll
+          cp export/manifest.webmanifest assets/ui/icon_144.png assets/ui/icon_512.png build/web/
           ls -la build/web
 
       - name: 上傳網頁檔案

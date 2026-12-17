@@ -18,6 +18,11 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	if stage == null:
 		return
+	for v in stage.vents:
+		if v.on:
+			var at := Vector2((float(v.x) + 0.5) * 32.0, (float(v.y) + 1.0) * 32.0)
+			BOOM.glow(self, at + Vector2(0, -46), 74.0, Color(1, 0.42, 0.1, 0.5))
+			BOOM.glow(self, at + Vector2(0, -16), 34.0, Color(1, 0.8, 0.45, 0.6))
 	for s in stage.shots:
 		var style := str(s.get("style", "m"))
 		BOOM.glow(self, s.pos, float(SHOT_SIZE.get(style, 10.0)), SHOT_LIGHT.get(style, SHOT_LIGHT.m))

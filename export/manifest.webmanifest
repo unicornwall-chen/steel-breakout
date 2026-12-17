@@ -1,0 +1,14 @@
+{
+  "name": "鋼鐵突圍 STEEL BREAKOUT",
+  "short_name": "鋼鐵突圍",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a0b0e",
+  "theme_color": "#0a0b0e",
+  "icons": [
+    {"src": "icon_144.png", "sizes": "144x144", "type": "image/png"},
+    {"src": "icon_512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

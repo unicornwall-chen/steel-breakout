@@ -60,6 +60,7 @@ var files := {}
 const TAKES := {
 	"sfx_gun_m": [6, -7.5], "sfx_gun_s": [4, -4.0], "sfx_gun_l": [4, -6.0], "sfx_gun_h": [4, -5.0], "sfx_gun_enemy": [4, -13.0],
 	"sfx_clank": [5, -11.0], "sfx_ricochet": [4, -17.0], "sfx_casing": [4, -20.0],
+	"sfx_vent": [3, -12.0],
 	"sfx_boom_small": [4, -7.0], "sfx_boom_big": [4, -4.5], "sfx_boom_final": [1, 0.0],
 }
 var last_take := {}

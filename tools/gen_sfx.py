@@ -94,6 +94,12 @@ def enemy():
     x = mix(.24, (0, 1.2, hp(noise(.015), 1500) * env(.015, .0001, .002)), (0, 1.6, bp(noise(.12), 700 * s, 2600 * s) * env(.12, .0005, .018)), (0, .7, sweep(.12, 700 * s, 260 * s, .012) * env(.12, .0005, .024)))
     return finish(space(x, .14, .4, 2600), 2.2)
 
+def vent():
+    d = .75; n = noise(d); t = T(d); s = var(.92, 1.08)
+    shape = np.minimum(1, t / .03) * np.exp(-np.maximum(0, t - .38) / .09)
+    roar = bp(n, 260 * s, 1500 * s) * (1 + .4 * np.sin(2 * np.pi * var(24, 33) * t)) + .5 * bp(noise(d), 1800, 5200)
+    return finish(space(mix(d, (0, 1.2, roar * shape), (0, 1.3, bp(noise(.09), 300, 2600) * env(.09, .001, .02))), .15, .25, 3000), 1.8)
+
 def clank():
     b = var(.8, 1.3)
     x = mix(.26, (0, .8, metal(.25, [760 * b, 1390 * b, 2230 * b, 3470 * b, 5120 * b], var(.022, .045))), (0, .7, bp(noise(.03), 900, 5000) * env(.03, .0002, .005)))
@@ -133,9 +139,12 @@ def finale():
     return finish(x, 1.7)
 
 takes = {"sfx_gun_m": (rifle, 6), "sfx_gun_s": (shotgun, 4), "sfx_gun_l": (laser, 4), "sfx_gun_h": (rocket, 4), "sfx_gun_enemy": (enemy, 4),
-         "sfx_clank": (clank, 5), "sfx_ricochet": (ricochet, 4), "sfx_casing": (casing, 4),
+         "sfx_vent": (vent, 3), "sfx_clank": (clank, 5), "sfx_ricochet": (ricochet, 4), "sfx_casing": (casing, 4),
          "sfx_boom_small": (lambda: boom(.8, 75, 5, .18), 4), "sfx_boom_big": (lambda: boom(1.7, 58, 14, .28), 4), "sfx_boom_final": (finale, 1)}
+import sys
 for name, (fn, n) in takes.items():
+    if len(sys.argv) > 1 and name not in sys.argv[1:]:
+        continue
     for i in range(n):
         x = fn(); save("%s_%d" % (name, i + 1), x)
         if i == 0:

@@ -80,17 +80,6 @@ func _draw_hazards() -> void:
 	var t := 32.0
 	var clock := float(stage.clock)
 	var seen: Rect2 = Rect2(stage.cam.global_position - stage._view() * 0.5, stage._view()).grow(40.0)
-	for c in stage.conveyors:
-		var x := float(c.x) * t
-		if not seen.has_point(Vector2(x, float(c.y) * t)):
-			continue
-		var dir := signf(float(stage.conveyors[c]))
-		var y := float(c.y) * t + 7.0
-		for i in 2:
-			var mid := x + fposmod(float(i) * 16.0 + clock * 70.0 * dir, t)
-			var tip := Vector2(mid + 4.0 * dir, y)
-			draw_line(tip, tip + Vector2(-6.0 * dir, -5), Color(1, 0.8, 0.25, 0.9), 2.0)
-			draw_line(tip, tip + Vector2(-6.0 * dir, 5), Color(1, 0.8, 0.25, 0.9), 2.0)
 	if not stage.electric.is_empty():
 		var hot: bool = stage.elec_hot
 		var until := 1.1 - fposmod(clock, 1.1)
@@ -119,9 +108,17 @@ func _draw_hazards() -> void:
 		draw_line(at + Vector2(0, -6), at + Vector2(tilt, -22), Color(0.8, 0.85, 0.9), 2.5)
 		draw_circle(at + Vector2(tilt, -23), 4.0, Color(0.35, 0.8, 1))
 	for v in stage.vents:
-		var base := Vector2((float(v.x) + 0.5) * t, (float(v.y) + 1.0) * t)
-		var heat := 1.0 if v.on else clampf(1.0 - float(v.t) / 0.6, 0.0, 1.0)
-		draw_rect(Rect2(base + Vector2(-14, -2), Vector2(28, 7)), Color(0.22, 0.12, 0.1).lerp(Color(1, 0.25, 0.06), heat))
+		var base := Vector2((float(v.x) + 0.5) * t, (float(v.y) + 1.0) * t - 12.0)
+		if not v.on or not seen.has_point(base):
+			continue
+		# A roaring column of burning slag: overlapping tongues that never repeat exactly.
+		var rise := clampf((0.55 - float(v.t)) / 0.07, 0.0, 1.0) * clampf(float(v.t) / 0.1, 0.0, 1.0)
+		for i in 3:
+			var cell := posmod(int(clock * 24.0) + i * 3 + int(v.x), 8)
+			BOOM.flame(self, "m", base + Vector2((i - 1) * 6.0, 2), Vector2.UP.rotated(sin(clock * 19.0 + i * 2.0) * 0.07), (92.0 + sin(clock * 31.0 + i) * 9.0) * rise * (1.0 if i == 1 else 0.82), cell, 0.95)
+		for i in 6:
+			var u := fposmod(clock * 2.1 + i / 6.0, 1.0)
+			draw_circle(base + Vector2(sin(i * 7.3 + floorf(clock * 2.1 + i / 6.0) * 3.1) * 20.0 * u, -u * 96.0 * rise), 1.7 * (1.0 - u) + 0.4, Color(1, 0.8 - u * 0.4, 0.3, 1.0 - u))
 	for p in stage.players:
 		if is_instance_valid(p) and float(p.soak) > 0.05 and not p.out:
 			var left := 1.0 - clampf(float(p.soak) / stage.SOAK_MAX, 0.0, 1.0)

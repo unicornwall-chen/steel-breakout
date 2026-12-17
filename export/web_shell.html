@@ -4,6 +4,12 @@
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
 		<title>$GODOT_PROJECT_NAME</title>
+		<link rel="manifest" href="manifest.webmanifest">
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+		<meta name="apple-mobile-web-app-title" content="鋼鐵突圍">
+		<meta name="theme-color" content="#0a0b0e">
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -139,6 +145,17 @@ body {
 	animation: start-pulse 1.4s ease-in-out infinite;
 }
 @keyframes start-pulse { 50% { border-color: #fff0c8; box-shadow: 0 0 24px rgba(226, 177, 90, 0.6); } }
+#turn-phone { display: none; }
+@media (orientation: portrait) and (pointer: coarse) {
+	#turn-phone {
+		display: flex; position: fixed; inset: 0; z-index: 9; flex-direction: column; gap: 22px;
+		align-items: center; justify-content: center; background: #0a0b0e; color: #f2efe6;
+		font: 600 20px "PingFang TC", "Noto Sans TC", sans-serif; letter-spacing: 0.1em;
+	}
+	#turn-phone i { width: 52px; height: 92px; border: 3px solid #d4b483; border-radius: 10px; animation: turn-phone 2.2s ease-in-out infinite; }
+}
+@keyframes turn-phone { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+#start-gate small { display: block; margin-top: 10px; font-size: 14px; font-weight: 400; letter-spacing: 0.04em; color: #d4b483; text-align: center; }
 #rotate-hint {
 	position: absolute;
 	left: 0; right: 0; bottom: calc(10% - 8px);
@@ -160,7 +177,8 @@ body {
 			Your browser does not support JavaScript.
 		</noscript>
 
-		<div id="start-gate"><div>點一下畫面開始</div></div>
+		<div id="start-gate"><div>點一下畫面開始<small id="gate-tip"></small></div></div>
+		<div id="turn-phone"><i></i>請將手機轉為橫向</div>
 
 		<div id="status">
 			<img id="status-splash" class="$GODOT_SPLASH_CLASSES" src="$GODOT_SPLASH" alt="">
@@ -214,11 +232,34 @@ try {
 
 // Browsers refuse to start sound before the first tap. If that happens here, ask for the tap
 // straight away so the title music starts with the title screen.
+var steelTouch = matchMedia("(pointer: coarse)").matches;
+var steelStandalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
+// Fill the whole phone screen and hold it sideways. iPhone browsers do not offer this to web pages.
+window.steelFull = function (toggle) {
+	var d = document, el = d.documentElement, now = d.fullscreenElement || d.webkitFullscreenElement;
+	try {
+		if (now) {
+			if (toggle) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+			return;
+		}
+		var ask = el.requestFullscreen || el.webkitRequestFullscreen;
+		if (!ask) return;
+		var p = ask.call(el, { navigationUI: "hide" });
+		if (p && p.then) p.then(function () {
+			if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {});
+		}).catch(function () {});
+	} catch (err) {}
+};
+
 function steelStartGate() {
 	var tries = 0;
+	var root = document.documentElement;
+	if (steelTouch && !steelStandalone && !(root.requestFullscreen || root.webkitRequestFullscreen)) {
+		document.getElementById("gate-tip").textContent = "要全螢幕：分享 → 加入主畫面，再從主畫面開啟";
+	}
 	(function check() {
 		var ctx = window.__steelAudio;
-		if (ctx && ctx.state === "running") { window.__steelReady = true; return; }
+		if (ctx && ctx.state === "running" && (!steelTouch || steelStandalone)) { window.__steelReady = true; return; }
 		if (++tries < 4) { steelUnlockAudio(); setTimeout(check, 120); return; }
 		var gate = document.getElementById("start-gate");
 		gate.style.display = "flex";
@@ -226,6 +267,7 @@ function steelStartGate() {
 			ev.preventDefault();
 			ev.stopPropagation();
 			steelUnlockAudio();
+			if (steelTouch && !steelStandalone) window.steelFull(false);
 			gate.remove();
 			window.__steelReady = true;
 			window.removeEventListener("keydown", go, true);

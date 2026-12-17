@@ -1,6 +1,9 @@
 extends Node
 
 var stick := Vector2.ZERO
+## Room to leave for notches and rounded corners, in viewport units: left, top, right, bottom.
+var safe := Vector4.ZERO
+var safe_t := 0.0
 var touch_shoot := false
 var touch_jump := false
 var touch_dash := false
@@ -18,8 +21,24 @@ func _enter_tree() -> void:
 	process_physics_priority = 100
 	_bind()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	end_frame()
+	safe_t -= delta
+	if safe_t <= 0.0:
+		safe_t = 0.6
+		_read_safe()
+
+func _read_safe() -> void:
+	if not OS.has_feature("web"):
+		return
+	# CSS pixels in, so compare with the page's own width, not the canvas's device pixels.
+	var raw = JavaScriptBridge.eval("JSON.stringify((window.steelSafe?window.steelSafe():[0,0,0,0]).concat([innerWidth,innerHeight]))")
+	var data = JSON.parse_string(str(raw)) if raw != null else null
+	if typeof(data) != TYPE_ARRAY or data.size() < 6 or float(data[4]) < 2.0 or float(data[5]) < 2.0:
+		return
+	var view := get_viewport().get_visible_rect().size
+	var k := Vector2(view.x / float(data[4]), view.y / float(data[5]))
+	safe = Vector4(float(data[0]) * k.x, float(data[1]) * k.y, float(data[2]) * k.x, float(data[3]) * k.y)
 
 ## Touch pulses live until one physics step has read them. Clearing them per drawn frame
 ## lost taps above 60 fps and fired them twice below it.

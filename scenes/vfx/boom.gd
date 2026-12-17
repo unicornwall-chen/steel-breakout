@@ -31,6 +31,6 @@ static func puff(ci: CanvasItem, at: Vector2, radius: float, turn: float, c: Col
 
 static func flame(ci: CanvasItem, style: String, at: Vector2, aim: Vector2, length: float, cell: int, alpha: float) -> void:
 	var tex: Texture2D = MUZZLE.get(style, MUZZLE.m)
-	ci.draw_set_transform(at, aim.angle(), Vector2(1.0, -1.0 if cell >= 4 else 1.0) * length / 192.0)
-	ci.draw_texture_rect_region(tex, Rect2(-6, -64, 192, 128), Rect2(float(cell % 4) * 192.0, 0, 192, 128), Color(1, 1, 1, alpha))
+	ci.draw_set_transform(at, aim.angle(), Vector2.ONE * length / 192.0)
+	ci.draw_texture_rect_region(tex, Rect2(-6, -64, 192, -128 if cell >= 4 else 128), Rect2(float(cell % 4) * 192.0, 0, 192, 128), Color(1, 1, 1, alpha))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

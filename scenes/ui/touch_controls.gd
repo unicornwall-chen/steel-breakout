@@ -7,7 +7,6 @@ var stick_pointer := -999
 var stick_origin := Vector2.ZERO
 var held := {}
 var safe := Vector4(18, 18, 18, 18)
-var safe_t := 0.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -28,12 +27,9 @@ func _want() -> bool:
 		return true
 	return DisplayServer.is_touchscreen_available()
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	visible = _want()
-	safe_t -= delta
-	if safe_t <= 0.0:
-		safe_t = 0.6
-		_read_safe()
+	safe = InputConfig.safe
 	if not visible:
 		_clear()
 	queue_redraw()
@@ -48,33 +44,16 @@ func _clear() -> void:
 	InputConfig.touch_lock = false
 	InputConfig.touch_revive = false
 
-func _read_safe() -> void:
-	if not OS.has_feature("web"):
-		return
-	var raw = JavaScriptBridge.eval(
-		"(function(){var s=getComputedStyle(document.documentElement);function n(v){var x=parseFloat(v);return isNaN(x)?0:x;}return JSON.stringify([n(s.getPropertyValue('--safe-left')),n(s.getPropertyValue('--safe-top')),n(s.getPropertyValue('--safe-right')),n(s.getPropertyValue('--safe-bottom'))]);})()"
-	)
-	if raw == null:
-		return
-	var data = JSON.parse_string(str(raw))
-	if typeof(data) != TYPE_ARRAY or data.size() < 4:
-		return
-	var win := DisplayServer.window_get_size()
-	var view := get_viewport_rect().size
-	if win.x < 2 or win.y < 2:
-		return
-	safe = Vector4(
-		float(data[0]) * view.x / float(win.x),
-		float(data[1]) * view.y / float(win.y),
-		float(data[2]) * view.x / float(win.x),
-		float(data[3]) * view.y / float(win.y)
-	)
+## One design pixel. Follows the shorter fit, so the row never crowds a squarer tablet screen.
+func _unit() -> float:
+	var s := get_viewport_rect().size
+	return minf(s.y / 360.0, s.x / 640.0)
 
 ## Everything sits in the strip of floor along the bottom edge, clear of the action.
 ## Each entry is a circle: centre x, centre y, radius.
 func _layout() -> Dictionary:
 	var s := get_viewport_rect().size
-	var u := s.y / 360.0
+	var u := _unit()
 	var y := s.y - maxf(safe.w, 10.0) - 28.0 * u
 	var x := s.x - maxf(safe.z, 18.0)
 	var out := {}
@@ -158,7 +137,7 @@ func _hit_button(pos: Vector2) -> String:
 
 func _move_stick(pos: Vector2) -> void:
 	var d := pos - stick_origin
-	var reach := STICK * get_viewport_rect().size.y / 360.0
+	var reach := STICK * _unit()
 	if d.length() > reach:
 		d = d.normalized() * reach
 	InputConfig.stick = d / reach
@@ -190,11 +169,7 @@ func _draw() -> void:
 	if not visible:
 		return
 	var s := get_viewport_rect().size
-	if s.y > s.x + 20.0:
-		draw_rect(Rect2(0, 0, s.x, s.y), Color(0, 0, 0, 0.45))
-		_text(Vector2(s.x * 0.5 - 90, s.y * 0.5), "請將手機轉為橫向", 20, Color(0.95, 0.9, 0.8))
-		return
-	var u := s.y / 360.0
+	var u := _unit()
 	var rest := Vector2(maxf(safe.x, 18.0) + 42.0 * u, s.y - maxf(safe.w, 10.0) - 36.0 * u)
 	var origin := stick_origin if stick_pointer != -999 else rest
 	ICONS.stick(self, origin, STICK * u, InputConfig.stick)

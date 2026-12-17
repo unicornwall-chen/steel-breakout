@@ -212,9 +212,9 @@ func _character(box: Control) -> void:
 	root.add_child(dim)
 	var wrap := VBoxContainer.new()
 	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
-	wrap.offset_left = 36
+	wrap.offset_left = maxf(36.0, InputConfig.safe.x + 12.0)
 	wrap.offset_top = 28
-	wrap.offset_right = -36
+	wrap.offset_right = -maxf(36.0, InputConfig.safe.z + 12.0)
 	wrap.offset_bottom = -24
 	wrap.add_theme_constant_override("separation", 12)
 	root.add_child(wrap)
@@ -442,6 +442,8 @@ func _settings(box: Control) -> void:
 		SaveData.save_data()
 		_on_mode("settings")
 	)
+	if OS.has_feature("web"):
+		_button(col, "全螢幕　切換", func(): JavaScriptBridge.eval("window.steelFull&&window.steelFull(true)"))
 	_label(outer, "流暢模式鎖定較低解析度，適合手機。精緻模式保留較清晰的畫面。", 12, LINE)
 	_button(outer, "返回", func(): GameManager.go("title"))
 

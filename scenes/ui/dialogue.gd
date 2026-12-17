@@ -52,7 +52,8 @@ func _draw() -> void:
 	if not active:
 		return
 	var s := get_viewport_rect().size
-	var box := Rect2(48, s.y - 230, s.x - 96, 180)
+	var pad := maxf(48.0, maxf(InputConfig.safe.x, InputConfig.safe.z) + 16.0)
+	var box := Rect2(pad, s.y - 230 - InputConfig.safe.w, s.x - pad * 2.0, 180)
 	draw_rect(box, Color(0.05, 0.05, 0.07, 0.9))
 	draw_rect(box, Color(0.83, 0.7, 0.45), false, 2.0)
 	var font := get_theme_default_font()

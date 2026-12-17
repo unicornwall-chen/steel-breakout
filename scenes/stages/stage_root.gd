@@ -93,6 +93,9 @@ func _ready() -> void:
 	_paint()
 	_backdrop()
 	_stage_props()
+	var machines = preload("res://scenes/stages/machinery.gd").new()
+	machines.stage = self
+	add_child(machines)
 	_actors()
 	_camera()
 	AudioManager.play_music(str(info.music))
@@ -560,6 +563,10 @@ func _camera() -> void:
 	cam.limit_left = 0
 	cam.limit_top = 0
 	cam.limit_right = map_w * 32
+	if vertical:
+		# The shaft can be narrower than a phone screen: let the view centre on it.
+		cam.limit_left = -2000
+		cam.limit_right = map_w * 32 + 2000
 	cam.limit_bottom = map_h * 32
 	cam.position_smoothing_enabled = false
 
@@ -749,7 +756,8 @@ func _respawn_point() -> Vector2:
 	return checkpoint
 
 func _lift_y() -> float:
-	return scroll_y + _view().y * 0.5 - 28.0
+	# A fixed distance, not the screen's: on a squarer screen the top stop would be out of jumping range.
+	return scroll_y + 152.0
 
 func _wipe() -> void:
 	if GameManager.spend_revive():
@@ -1167,8 +1175,8 @@ func _hazards_host(delta: float) -> void:
 		if v.t <= 0.0:
 			v.on = not bool(v.on)
 			v.t = 0.55 if v.on else 1.35
-			if v.on:
-				AudioManager.play_sfx("sfx_warn", 1.3)
+			if v.on and local_player and absf(local_player.global_position.x - (float(v.x) + 0.5) * TILE) < 430.0:
+				AudioManager.play_take("sfx_vent", 1.0, 1.0, 0.1)
 		if v.on:
 			var col := Vector2((int(v.x) + 0.5) * TILE, (int(v.y) + 0.5) * TILE)
 			for p in players:
@@ -1360,7 +1368,10 @@ func _follow_camera(delta: float) -> void:
 		else:
 			# Same framing while closing in, but never lose either fighter off the edge.
 			want = Vector2(minf(want.x, maxf(face_off.x, lead_x - 150.0)), face_off.y)
-	want.x = clampf(want.x, half.x, maxf(half.x, map_w * TILE - half.x))
+	if view.x >= map_w * TILE:
+		want.x = map_w * TILE * 0.5
+	else:
+		want.x = clampf(want.x, half.x, map_w * TILE - half.x)
 	want.y = clampf(want.y, half.y, maxf(half.y, map_h * TILE - half.y))
 	if vertical:
 		cam.global_position = cam.global_position.lerp(want, clampf(delta * 6.0, 0.0, 1.0))
@@ -1471,11 +1482,6 @@ func _draw() -> void:
 	for r in rocks:
 		if r.falling:
 			draw_rect(Rect2(Vector2(r.pos) - Vector2(10, 10), Vector2(20, 20)), Color(0.35, 0.32, 0.3))
-	for v in vents:
-		if v.on:
-			var x := (int(v.x) + 0.5) * TILE
-			var y := (int(v.y) + 0.2) * TILE
-			draw_rect(Rect2(Vector2(x - 8, y - 80), Vector2(16, 80)), Color(1, 0.35, 0.1, 0.45))
 
 func conveyor_at(world: Vector2) -> float:
 	var cell := terrain.local_to_map(world)

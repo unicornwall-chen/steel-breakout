@@ -19,10 +19,14 @@ func refresh(s) -> void:
 	queue_redraw()
 
 func _process(_delta: float) -> void:
+	# Keep the panels clear of the notch; the red hurt frame still runs edge to edge.
+	offset_left = InputConfig.safe.x
+	offset_right = -InputConfig.safe.z
+	offset_top = InputConfig.safe.y
 	queue_redraw()
 
 func _draw() -> void:
-	var s := get_viewport_rect().size
+	var s := size
 	var font := get_theme_default_font()
 	if font == null:
 		return
@@ -33,7 +37,9 @@ func _draw() -> void:
 		_boss_bar(stage.boss, font, s)
 	if stage and stage.escape_t >= 0.0:
 		_center(font, s, "撤離　%d" % int(ceil(stage.escape_t)), 40, Color(1, 0.55, 0.32), 150)
-	_vignette(s)
+	draw_set_transform(-position, 0.0, Vector2.ONE)
+	_vignette(get_viewport_rect().size)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _vignette(s: Vector2) -> void:
 	if stage == null:
