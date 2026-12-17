@@ -342,14 +342,14 @@ func try_shoot() -> void:
 	if stage and stage.locked:
 		return
 	weapon.commit()
-	recoil = 1.0
-	flash_t = maxf(flash_t, 0.04)
+	recoil = float({"M": 0.6, "S": 1.8, "L": 0.8, "H": 1.35}.get(weapon.current().code, 1.0))
 	var data: WeaponData = weapon.current()
 	var origin := muzzle()
 	AudioManager.weapon_sfx(data.code)
 	if stage:
-		stage.muzzle_fx(origin, aim, data.tint, data.code)
-		stage.fire_from(self, origin, aim, data)
+		stage.muzzle_fx(origin, aim, data.tint, data.code, global_position.y)
+		# Full auto climbs and wanders a little.
+		stage.fire_from(self, origin, aim.rotated(randf_range(-0.022, 0.022)) if data.code == "M" else aim, data)
 
 func muzzle() -> Vector2:
 	if rig:

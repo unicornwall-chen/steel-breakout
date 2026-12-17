@@ -1,5 +1,7 @@
 extends Node2D
 
+const BOOM := preload("res://scenes/vfx/boom.gd")
+
 var stage
 
 func _draw() -> void:
@@ -171,22 +173,17 @@ func _paint_fx(vfx_i) -> void:
 	var sz := float(vfx_i.get("size", 12.0))
 	var at: Vector2 = vfx_i.pos
 	match kind:
-		"flash":
-			draw_circle(at, sz * (0.35 + (1.0 - k) * 1.4), Color(1, 1, 1, k))
-			draw_circle(at, sz * (1.2 + (1.0 - k) * 1.8), Color(col.r, col.g, col.b, k * 0.4))
+		"flash", "muzzle":
+			# Light: vfx_glow.gd draws these.
+			pass
 		"fire":
-			var rad := sz * (0.42 + (1.0 - k) * 1.05)
-			draw_circle(at, rad * 0.95, Color(0.45, 0.08, 0.02, k * 0.35))
-			draw_circle(at + Vector2(-rad * 0.28, rad * 0.12), rad * 0.7, Color(1, 0.28, 0.04, k * 0.82))
-			draw_circle(at + Vector2(rad * 0.3, -rad * 0.1), rad * 0.62, Color(1, 0.46, 0.08, k * 0.88))
-			draw_circle(at + Vector2(0, -rad * 0.16), rad * 0.48, Color(1, 0.68, 0.18, k * 0.94))
-			draw_circle(at, rad * 0.22, Color(1, 0.97, 0.86, k))
+			BOOM.ball(self, at, sz * 4.2, 1.0 - k, float(vfx_i.get("rot", 0.0)))
 		"ring":
 			var rad2 := sz * (0.4 + (1.0 - k) * 4.2)
 			draw_arc(at, rad2, 0, TAU, 32, Color(1, 0.78, 0.35, k * 0.85), 2.4)
 			draw_arc(at, rad2 * 0.82, 0, TAU, 24, Color(1, 0.4, 0.12, k * 0.45), 4.0)
 		"smoke":
-			draw_circle(at, sz * (0.8 + (1.0 - k) * 0.8), Color(col.r, col.g, col.b, k * 0.5))
+			BOOM.puff(self, at, sz * (1.1 + (1.0 - k) * 1.7), float(vfx_i.get("rot", at.x * 0.3)), Color(col.r, col.g, col.b, minf(1.0, k * 1.6) * minf(1.0, col.a) * 0.62))
 		"spark", "shard":
 			var vel := Vector2(vfx_i.get("vel", Vector2.RIGHT))
 			var d := vel.normalized() if vel.length() > 1.0 else Vector2.RIGHT
@@ -195,7 +192,7 @@ func _paint_fx(vfx_i) -> void:
 		"puff":
 			draw_circle(at, sz * (1.1 + (1.0 - k)), Color(col.r, col.g, col.b, k * 0.35))
 		"shell":
-			draw_set_transform(at, float(vfx_i.get("spin", 0.0)), Vector2.ONE)
+			draw_set_transform(at, float(vfx_i.get("spin", 0.0)), Vector2.ONE * 0.62)
 			draw_rect(Rect2(-3.4, -1.15, 6.8, 2.3), Color(col.r, col.g, col.b, k))
 			draw_rect(Rect2(1.6, -1.15, 1.5, 2.3), Color(0.72, 0.48, 0.16, k))
 			draw_line(Vector2(-2.2, -0.35), Vector2(1.2, -0.35), Color(1, 0.95, 0.7, k), 0.6)

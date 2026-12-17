@@ -23,6 +23,7 @@ var checkpoints: Array = []
 var boss: Node2D = null
 var boss_started := false
 var boss_done := false
+var dying := false
 var cam_lock := false
 var locked := false
 var clock := 0.0
@@ -141,6 +142,9 @@ func _nodes() -> void:
 	vfx_n.z_as_relative = false
 	add_child(vfx_n)
 	fx_node = vfx_n
+	var glow_n = preload("res://scenes/stages/vfx_glow.gd").new()
+	glow_n.stage = self
+	vfx_n.add_child(glow_n)
 	cam = Camera2D.new()
 	cam.name = "CoopCamera2D"
 	cam.enabled = true
@@ -658,9 +662,10 @@ func _frozen() -> bool:
 
 func _host(delta: float) -> void:
 	_players_host(delta)
-	for e in enemies:
-		if is_instance_valid(e) and not e.dead:
-			e.host_tick(self, delta, players)
+	if not dying:
+		for e in enemies:
+			if is_instance_valid(e) and not e.dead:
+				e.host_tick(self, delta, players)
 	if boss and boss_started and not boss.dead:
 		boss.host_tick(self, delta, players)
 	elif boss and boss.dead and not boss_done:
@@ -673,7 +678,7 @@ func _host(delta: float) -> void:
 	if snap_t >= 0.12:
 		snap_t = 0.0
 		_broadcast()
-	if boss and boss.phase == 2 and AudioManager.current != str(info.boss_music2):
+	if boss and boss.phase == 2 and not boss_done and AudioManager.current != str(info.boss_music2):
 		AudioManager.play_music(str(info.boss_music2))
 
 func _players_host(delta: float) -> void:
@@ -821,12 +826,20 @@ func _boss_line() -> void:
 
 func _on_boss_dead() -> void:
 	boss_done = true
-	cam_lock = false
-	_chain(boss.global_position + Vector2(0, -60), 4)
+	dying = true
+	shots = shots.filter(func(s): return bool(s.from_player))
+	warns.clear()
 	_punch(Vector2(-1, -0.2), 0.9)
-	hurt_flash = 0.55
-	AudioManager.play_sfx("sfx_explosion_boss", 0.86)
 	GameManager.add_score(5000)
+	boss.die_out()
+	var show = preload("res://scenes/bosses/boss_death.gd").new()
+	add_child(show)
+	show.begin(self, boss)
+	await show.finished
+	if not is_inside_tree():
+		return
+	dying = false
+	cam_lock = false
 	if bool(info.escape):
 		escape_t = 50.0
 		GameManager.escape = true
@@ -834,6 +847,7 @@ func _on_boss_dead() -> void:
 		AudioManager.play_music("mus_escape")
 		dialogue.play([info.clear_line])
 	else:
+		AudioManager.play_sfx("mus_clear")
 		_clear_stage()
 
 func _clear_stage() -> void:
@@ -957,7 +971,7 @@ func _shot_hit_player(s) -> bool:
 	return false
 
 func _hurt_player(p) -> void:
-	if not NetworkManager.is_host():
+	if not NetworkManager.is_host() or dying:
 		return
 	if p.invuln > 0.0 or p.iframes > 0.0 or p.state_name == "dash" or p.armor_tier >= 2:
 		return
@@ -1340,6 +1354,9 @@ func _follow_camera(delta: float) -> void:
 		var face_off := boss.global_position + Vector2(-40, -120)
 		if vertical or locked or count == 0:
 			want = face_off
+		elif dying:
+			# Hold the shot on the wreck, as far as the player allows.
+			want = Vector2(clampf(face_off.x + 20.0, lead_x - 290.0, lead_x + 290.0), face_off.y)
 		else:
 			# Same framing while closing in, but never lose either fighter off the edge.
 			want = Vector2(minf(want.x, maxf(face_off.x, lead_x - 150.0)), face_off.y)
@@ -1429,6 +1446,9 @@ func _process(delta: float) -> void:
 			v.pos = Vector2(v.pos) + Vector2(v.vel) * delta
 			if v.has("ground") and float(Vector2(v.pos).y) > float(v.ground) and float(Vector2(v.vel).y) > 0.0:
 				v.pos = Vector2(Vector2(v.pos).x, float(v.ground))
+				if v.has("tink"):
+					v.erase("tink")
+					AudioManager.play_take("sfx_casing", 1.0, 1.0, 0.07)
 				v.vel = Vector2(Vector2(v.vel).x * 0.55, -Vector2(v.vel).y * 0.36)
 				if absf(float(Vector2(v.vel).y)) < 16.0:
 					v.vel = Vector2(Vector2(v.vel).x, 0)
@@ -1493,33 +1513,58 @@ func spawn_shot(pos: Vector2, vel: Vector2, dmg: float, from_player: bool, pierc
 func warn_zone(pos: Vector2, radius: float, time: float) -> void:
 	warns.append({"pos": pos, "t": time, "r": radius})
 
-func muzzle_fx(pos: Vector2, aim: Vector2, tint: Color, code: String = "") -> void:
+func muzzle_fx(pos: Vector2, aim: Vector2, tint: Color, code: String = "", floor_y: float = INF) -> void:
 	var style := code.to_lower()
 	if style == "":
 		style = "e"
 	var dir := aim.normalized() if aim.length() > 0.1 else Vector2.RIGHT
+	var flame := {"pos": pos, "aim": dir, "style": style, "cell": randi() % 8, "kind": "muzzle", "life": 0.05, "max": 0.05, "size": 34.0, "color": Color(1, 0.62, 0.26)}
+	var ground := floor_y if floor_y != INF else pos.y + 44.0
 	match style:
 		"m":
-			_star(pos, dir, tint, 8, 22.0)
-			_casing(pos, dir, 1)
+			flame.size = randf_range(30.0, 42.0)
+			_casing(pos - dir * 24.0, dir, 1, ground)
+			kick -= dir * 0.5
+			if randf() < 0.4:
+				_wisp(pos, dir, 5.0, 0.5)
 		"s":
-			_star(pos, dir, Color(1, 0.42, 0.12), 9, 22.0)
-			_casing(pos, dir, 2)
-			_fx({"pos": pos + dir * 6.0, "vel": dir * 10.0, "life": 0.28, "max": 0.28, "color": Color(0.35, 0.32, 0.3, 0.55), "kind": "smoke", "size": 7.0})
+			flame.size = 62.0
+			flame.life = 0.075
+			flame.max = 0.075
+			_casing(pos - dir * 26.0, dir, 1, ground)
+			kick -= dir * 3.6
+			shake = maxf(shake, 0.22)
+			for i in 4:
+				_wisp(pos + dir * randf_range(4, 16), dir, randf_range(7.0, 11.0), 0.8)
+			for i in 6:
+				_fx({"pos": pos + dir * 8.0, "vel": dir.rotated(randf_range(-0.4, 0.4)) * randf_range(140, 330), "grav": 260.0, "life": 0.2, "max": 0.2, "color": Color(1, 0.75, 0.3), "kind": "spark", "size": 1.6})
 		"l":
-			_fx({"pos": pos, "life": 0.07, "max": 0.07, "color": Color(0.7, 1, 0.9), "kind": "flash", "size": 8.0})
-			_fx({"pos": pos + dir * 8.0, "aim": dir, "life": 0.09, "max": 0.09, "color": Color(0.35, 1, 0.75), "kind": "star", "size": 12.0, "rays": 5, "seed": randi() % 900})
+			flame.size = 50.0
+			flame.life = 0.09
+			flame.max = 0.09
+			flame.color = Color(0.2, 1, 0.65)
+			kick -= dir * 1.4
+			for i in 3:
+				_fx({"pos": pos, "vel": dir.rotated(randf_range(-1.3, 1.3)) * randf_range(50, 130), "life": 0.2, "max": 0.2, "color": Color(0.5, 1, 0.82), "kind": "spark", "size": 1.5})
 		"h":
-			_star(pos, dir, Color(1, 0.55, 0.18), 5, 11.0)
-			_fx({"pos": pos, "vel": -dir * 8.0, "life": 0.4, "max": 0.4, "color": Color(0.7, 0.68, 0.64, 0.5), "kind": "smoke", "size": 4.5})
+			flame.size = 40.0
+			flame.life = 0.1
+			flame.max = 0.1
+			kick -= dir * 2.4
+			shake = maxf(shake, 0.12)
+			# Backblast: launch smoke goes out behind the tube as well.
+			for i in 3:
+				_wisp(pos, dir, randf_range(6.0, 9.0), 0.9)
+				_wisp(pos - dir * 46.0, -dir, randf_range(8.0, 12.0), 1.0)
 		_:
-			_fx({"pos": pos, "life": 0.06, "max": 0.06, "color": Color(1, 0.25, 0.12), "kind": "flash", "size": 5.0})
+			flame.size = 30.0
+			flame.color = Color(1, 0.4, 0.2)
+	_fx(flame)
 
-func _star(pos: Vector2, dir: Vector2, tint: Color, rays: int, reach: float) -> void:
-	_fx({"pos": pos, "aim": dir, "life": 0.09, "max": 0.09, "color": Color(1, 0.97, 0.9), "kind": "flash", "size": reach * 0.34})
-	_fx({"pos": pos, "aim": dir, "life": 0.14, "max": 0.14, "color": tint, "kind": "star", "size": reach, "rays": rays, "seed": randi() % 900})
+func _wisp(pos: Vector2, dir: Vector2, size: float, life: float) -> void:
+	_fx({"pos": pos, "vel": dir * randf_range(16, 60) + Vector2(randf_range(-8, 8), randf_range(-14, -2)), "life": life, "max": life, "color": Color(0.62, 0.6, 0.57, 0.5), "kind": "smoke", "size": size, "rot": randf() * TAU})
 
-func _casing(pos: Vector2, dir: Vector2, count: int) -> void:
+func _casing(pos: Vector2, dir: Vector2, count: int, ground: float) -> void:
 	var side := Vector2(-dir.y, dir.x)
 	for i in count:
 		var toss := -dir * randf_range(18, 40) + side * randf_range(50, 90) + Vector2(0, randf_range(-70, -40))
@@ -1527,11 +1572,12 @@ func _casing(pos: Vector2, dir: Vector2, count: int) -> void:
 			"pos": pos + side * 3.0,
 			"vel": toss,
 			"grav": 520.0,
-			"ground": pos.y + 18.0,
+			"ground": ground - 1.5,
+			"tink": true,
 			"spin": randf() * TAU,
 			"spin_v": randf_range(-14, 14),
-			"life": 0.7,
-			"max": 0.7,
+			"life": 1.3,
+			"max": 1.3,
 			"color": Color(0.96, 0.78, 0.32, 1),
 			"kind": "shell",
 			"size": 1.0,
@@ -1539,7 +1585,7 @@ func _casing(pos: Vector2, dir: Vector2, count: int) -> void:
 
 func vfx_burst(pos: Vector2, color: Color, heavy: bool = false) -> void:
 	_fx({"pos": pos, "life": 0.08, "max": 0.08, "color": Color(1, 0.98, 0.94), "kind": "flash", "size": 14.0 if heavy else 8.0})
-	_fx({"pos": pos, "life": 0.42 if heavy else 0.32, "max": 0.42 if heavy else 0.32, "color": color, "kind": "fire", "size": 30.0 if heavy else 18.0})
+	_fx({"pos": pos, "life": 0.85 if heavy else 0.55, "max": 0.85 if heavy else 0.55, "rot": randf() * TAU, "color": color, "kind": "fire", "size": 30.0 if heavy else 18.0})
 	_fx({"pos": pos, "life": 0.38, "max": 0.38, "color": Color(1, 0.72, 0.28, 0.9), "kind": "ring", "size": 16.0 if heavy else 10.0})
 	_fx({"pos": pos, "vel": Vector2(randf_range(-6, 6), -12), "life": 0.85, "max": 0.85, "color": Color(0.08, 0.07, 0.06, 0.72), "kind": "smoke", "size": 16.0 if heavy else 10.0})
 	if heavy:
@@ -1567,7 +1613,10 @@ func _impact(s, killed: bool) -> void:
 	elif str(s.get("style", "")) == "h" or float(s.splash) > 0.0:
 		vfx_burst(pos, Color(1, 0.5, 0.16), true)
 	else:
-		_sparks(pos, vel, Color(1, 0.7, 0.35), 3)
+		_sparks(pos, vel, Color(1, 0.7, 0.35), 4)
+		_wisp(pos, -vel.normalized(), 4.5, 0.45)
+		if randf() < 0.3:
+			AudioManager.play_take("sfx_ricochet", 1.0, 1.0, 0.12)
 	if killed:
 		_punch(vel, 0.3)
 

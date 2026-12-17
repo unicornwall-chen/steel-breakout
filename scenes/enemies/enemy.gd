@@ -172,6 +172,7 @@ func host_tick(stage, delta: float, players: Array) -> void:
 				fire = 1.45 / rate
 				kick = 1.0
 				var aim := _aim(target)
+				AudioManager.play_take("sfx_gun_enemy", 0.8, 1.3, 0.05)
 				stage.muzzle_fx(_muzzle(), aim, Color(1, 0.62, 0.3))
 				for i in 3:
 					var ang := aim.angle() + (-0.28 + i * 0.28)
@@ -191,6 +192,7 @@ func host_tick(stage, delta: float, players: Array) -> void:
 				fire = 0.85 / rate
 				kick = 1.0
 				var aim2 := _aim(target)
+				AudioManager.play_take("sfx_gun_enemy", 0.8, 1.3, 0.05)
 				stage.muzzle_fx(_muzzle(), aim2, Color(1, 0.72, 0.35))
 				for i in 5:
 					var ang2 := aim2.angle() + (-0.4 + i * 0.2)
@@ -233,6 +235,7 @@ func _shot(stage, target, speed: float, dmg: float) -> void:
 		spread = 0.0
 	dir = dir.rotated(spread)
 	var origin := _muzzle()
+	AudioManager.play_take("sfx_gun_enemy", 0.7 if kind == "sniper" else 1.0, 1.5 if kind == "sniper" else 1.0, 0.05)
 	stage.muzzle_fx(origin, dir, Color(1, 0.55, 0.25))
 	stage.spawn_shot(origin, dir * speed * float(GameManager.diff().bullet), dmg, false, false, false, 0.0, Color(1, 0.45, 0.32))
 

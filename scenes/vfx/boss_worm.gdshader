@@ -5,6 +5,12 @@ uniform float time_at = 0.0;
 uniform float amount = 1.0;
 uniform float flash = 0.0;
 
+varying vec4 tint;
+
+void vertex() {
+	tint = COLOR;
+}
+
 void fragment() {
 	vec2 uv = (UV - region.xy) / region.zw;
 	float hold = 1.0 - smoothstep(0.45, 0.92, uv.y);
@@ -13,5 +19,5 @@ void fragment() {
 	if (uv.y > 0.0 && uv.y < 1.0) {
 		tex = texture(TEXTURE, region.xy + uv * region.zw);
 	}
-	COLOR = vec4(mix(tex.rgb, vec3(1.0, 0.97, 0.92), clamp(flash, 0.0, 1.0)), tex.a);
+	COLOR = vec4(mix(tex.rgb, vec3(1.0, 0.97, 0.92), clamp(flash, 0.0, 1.0)), tex.a) * tint;
 }

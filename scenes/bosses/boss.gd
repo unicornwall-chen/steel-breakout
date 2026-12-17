@@ -20,6 +20,7 @@ var rig: Node2D
 var last_x := 0.0
 var vel_x := 0.0
 var engaged := false
+var dying := false
 var look := Vector2.LEFT
 var step_at := 0
 var skin_fit := 1.0
@@ -144,7 +145,7 @@ func _parts(id: int, mul: float, names: Array) -> Array:
 
 func _process(delta: float) -> void:
 	queue_redraw()
-	if rig == null:
+	if rig == null or dying:
 		return
 	var broken := {}
 	for p in parts:
@@ -174,6 +175,13 @@ func _process(delta: float) -> void:
 			sm.color = Color(1, 0.62, 0.2, 0.95)
 			sm.scale_amount_min = 0.08
 			sm.scale_amount_max = 0.18
+
+## Hand the machine over to boss_death.gd.
+func die_out() -> void:
+	dying = true
+	wind = 0.0
+	for id in smokers:
+		smokers[id].emitting = false
 
 func living_weapons() -> Array:
 	var out: Array = []
@@ -601,6 +609,8 @@ func _smoker(p) -> CPUParticles2D:
 	return c
 
 func _draw() -> void:
+	if dying:
+		return
 	if rig:
 		_draw_spider()
 		return

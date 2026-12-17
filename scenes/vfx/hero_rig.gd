@@ -202,7 +202,7 @@ func _apply(recoil: float) -> void:
 	var under := clampf(aim_a - 0.9, 0.0, 0.67) / 0.67
 	shoulder += Vector2(58.0, 6.0) * under
 	part.arms.position = shoulder - Vector2.from_angle(aim_a) * recoil * 22.0
-	part.arms.rotation = aim_a - deg_to_rad(float(spec.aim))
+	part.arms.rotation = aim_a - deg_to_rad(float(spec.aim)) - recoil * 0.055
 
 func _leg(i: int, root: Vector2) -> void:
 	var f: Vector3 = feet[i]

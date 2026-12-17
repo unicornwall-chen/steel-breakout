@@ -56,10 +56,18 @@ const MOUNT := {
 }
 const EXTRA := ["mus_clear", "mus_over", "sfx_jump", "sfx_land", "sfx_revive", "sfx_boss"]
 var files := {}
+## Several recordings of the same event, so nothing repeats exactly. name -> [takes, volume dB]
+const TAKES := {
+	"sfx_gun_m": [6, -7.5], "sfx_gun_s": [4, -4.0], "sfx_gun_l": [4, -6.0], "sfx_gun_h": [4, -5.0], "sfx_gun_enemy": [4, -13.0],
+	"sfx_clank": [5, -11.0], "sfx_ricochet": [4, -17.0], "sfx_casing": [4, -20.0],
+	"sfx_boom_small": [4, -7.0], "sfx_boom_big": [4, -4.5], "sfx_boom_final": [1, 0.0],
+}
+var last_take := {}
+var last_at := {}
 var current_stream: AudioStream = null
 ## Music sits under the SFX. Files already peak near -1.5 dBFS, so the bed
 ## and the one-shots are trimmed here instead of re-encoding the masters.
-const MUSIC_DB := -8.0
+const MUSIC_DB := -0.5
 const SFX_DB := {
 	"sfx_shoot_m": -8.0,
 	"sfx_weapon_m": -8.0,
@@ -102,7 +110,7 @@ func _ready() -> void:
 	_load_files()
 	music_a = _player(music_bus)
 	music_b = _player(music_bus)
-	for i in 16:
+	for i in 26:
 		sfx_players.append(_player(sfx_bus))
 	apply_volumes()
 
@@ -169,6 +177,9 @@ func _load_files() -> void:
 			wanted[str(n)] = true
 	for n in EXTRA:
 		wanted[n] = true
+	for n in TAKES:
+		for i in int(TAKES[n][0]):
+			wanted["%s_%d" % [n, i + 1]] = true
 	for n in wanted:
 		var path := "res://assets/audio/%s.ogg" % n
 		if not ResourceLoader.exists(path):
@@ -230,12 +241,58 @@ func play_music(name: String) -> void:
 			outgoing.stop()
 	)
 
+## Lower the music to silence, for the moment a boss goes up.
+func fade_music(time: float) -> void:
+	current = ""
+	current_stream = null
+	for p in [music_a, music_b]:
+		if p.playing:
+			var tw := create_tween()
+			tw.tween_property(p, "volume_db", -50.0, time).set_ease(Tween.EASE_IN)
+			tw.tween_callback(func():
+				if current_stream == null:
+					p.stop()
+			)
+
+## Play one of the takes, never the same one twice running. gap drops calls that come too fast.
+func play_take(name: String, pitch: float = 1.0, loud: float = 1.0, gap: float = 0.0) -> void:
+	if not TAKES.has(name):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(last_at.get(name, -9.0)) < gap:
+		return
+	last_at[name] = now
+	var n := int(TAKES[name][0])
+	var i := randi() % n
+	if n > 1 and i == int(last_take.get(name, -1)):
+		i = (i + 1) % n
+	last_take[name] = i
+	var stream = files.get("%s_%d" % [name, i + 1])
+	if stream != null:
+		_emit(stream, pitch * randf_range(0.97, 1.03), float(TAKES[name][1]) + linear_to_db(maxf(loud, 0.05)) + randf_range(-1.0, 0.6))
+
 func play_sfx(name: String, pitch: float = 1.0) -> void:
+	# Everything that goes bang or clangs has been re-recorded in several takes.
+	match name:
+		"sfx_hit_metal":
+			play_take("sfx_clank", pitch, 1.0, 0.045)
+			return
+		"sfx_explosion_small", "sfx_splash":
+			play_take("sfx_boom_small", pitch)
+			return
+		"sfx_explosion_big", "sfx_explosion_boss":
+			play_take("sfx_boom_big", pitch)
+			return
 	var stream = _resolve(name)
-	if stream == null or sfx_players.is_empty():
+	if stream == null:
+		return
+	_emit(stream, pitch, float(SFX_DB.get(name, -6.0)))
+
+func _emit(stream: AudioStream, pitch: float, db: float) -> void:
+	if sfx_players.is_empty():
 		return
 	var p: AudioStreamPlayer = sfx_players[0]
-	var best := 999.0
+	var best := -1.0
 	for q in sfx_players:
 		if not q.playing:
 			p = q
@@ -245,16 +302,16 @@ func play_sfx(name: String, pitch: float = 1.0) -> void:
 			p = q
 	p.stream = stream
 	p.pitch_scale = pitch
-	p.volume_db = float(SFX_DB.get(name, -6.0))
+	p.volume_db = db
 	p.play()
 
 func weapon_sfx(code: String) -> void:
 	match code:
 		"S":
-			play_sfx("sfx_shoot_s", randf_range(0.96, 1.04))
+			play_take("sfx_gun_s")
 		"L":
-			play_sfx("sfx_shoot_l", randf_range(0.98, 1.02))
+			play_take("sfx_gun_l")
 		"H":
-			play_sfx("sfx_shoot_h", randf_range(0.96, 1.04))
+			play_take("sfx_gun_h")
 		_:
-			play_sfx("sfx_shoot_m", randf_range(0.96, 1.05))
+			play_take("sfx_gun_m")
