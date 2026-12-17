@@ -263,7 +263,7 @@ func _read_launch() -> void:
 	var select_jump := q.find("select=1") >= 0
 	var boss_jump := q.find("boss=1") >= 0 or q.find("demo=boss") >= 0 or q.find("telegraph=1") >= 0
 	var play_jump := q.find("demo=play") >= 0 or q.find("stage=") >= 0 or q.find("combat=1") >= 0
-	var lobby_jump := q.find("demo=lobby") >= 0 and not boss_jump and not play_jump
+	var lobby_jump := NetworkManager.ENABLED and q.find("demo=lobby") >= 0 and not boss_jump and not play_jump
 	if not select_jump and not boss_jump and not play_jump and not lobby_jump:
 		mode = "intro"
 	if q.find("combat=1") >= 0:

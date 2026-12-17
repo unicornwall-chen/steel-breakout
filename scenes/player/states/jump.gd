@@ -5,6 +5,8 @@ func tick(p, delta: float) -> String:
 	if force != "":
 		return force
 	p.refresh_aim()
+	if p.crouched:
+		p.set_crouched(false)
 	if p.want_dash():
 		p.begin_dash()
 		return "dash"

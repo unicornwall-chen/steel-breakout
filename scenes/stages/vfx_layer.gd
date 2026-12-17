@@ -5,6 +5,7 @@ var stage
 func _draw() -> void:
 	if stage == null:
 		return
+	_draw_hazards()
 	_draw_telegraph()
 	for w in stage.warns:
 		var a := clampf(float(w.t), 0.0, 1.0)
@@ -71,6 +72,60 @@ func _jagged(a: Vector2, b: Vector2, color: Color, width: float) -> void:
 		var q := a + span * t + side * wob
 		draw_line(prev, q, color, width)
 		prev = q
+
+## Hazards whose tiles are hidden behind the painted steel deck.
+func _draw_hazards() -> void:
+	var t := 32.0
+	var clock := float(stage.clock)
+	var seen: Rect2 = Rect2(stage.cam.global_position - stage._view() * 0.5, stage._view()).grow(40.0)
+	for c in stage.conveyors:
+		var x := float(c.x) * t
+		if not seen.has_point(Vector2(x, float(c.y) * t)):
+			continue
+		var dir := signf(float(stage.conveyors[c]))
+		var y := float(c.y) * t + 7.0
+		for i in 2:
+			var mid := x + fposmod(float(i) * 16.0 + clock * 70.0 * dir, t)
+			var tip := Vector2(mid + 4.0 * dir, y)
+			draw_line(tip, tip + Vector2(-6.0 * dir, -5), Color(1, 0.8, 0.25, 0.9), 2.0)
+			draw_line(tip, tip + Vector2(-6.0 * dir, 5), Color(1, 0.8, 0.25, 0.9), 2.0)
+	if not stage.electric.is_empty():
+		var hot: bool = stage.elec_hot
+		var until := 1.1 - fposmod(clock, 1.1)
+		for c in stage.electric:
+			var r := Rect2(float(c.x) * t + 1.0, float(c.y) * t, t - 2.0, 9.0)
+			if not seen.has_point(r.position):
+				continue
+			if (int(c.x) + int(stage.polarity)) % 2 != 0:
+				draw_rect(r, Color(0.1, 0.13, 0.16, 0.75))
+				continue
+			if hot:
+				draw_rect(r, Color(0.35, 0.8, 1, 0.95))
+				var last := r.position
+				for i in 4:
+					var q := r.position + Vector2(float(i + 1) * t / 4.0, -6.0 - 8.0 * absf(sin(clock * 37.0 + float(i * 5 + c.x))))
+					draw_line(last, q, Color(0.75, 0.95, 1, 0.9), 1.6)
+					last = q
+			else:
+				var soon := until < 0.4 and int(clock * 16.0) % 2 == 0
+				draw_rect(r, Color(0.5, 0.85, 1, 0.8) if soon else Color(0.12, 0.3, 0.45, 0.85))
+				draw_rect(r, Color(0.35, 0.8, 1, 0.8), false, 1.0)
+	for s in stage.switches:
+		var at := Vector2(s)
+		var tilt := -8.0 if int(stage.polarity) == 0 else 8.0
+		draw_rect(Rect2(at + Vector2(-8, -7), Vector2(16, 7)), Color(0.2, 0.24, 0.28))
+		draw_line(at + Vector2(0, -6), at + Vector2(tilt, -22), Color(0.8, 0.85, 0.9), 2.5)
+		draw_circle(at + Vector2(tilt, -23), 4.0, Color(0.35, 0.8, 1))
+	for v in stage.vents:
+		var base := Vector2((float(v.x) + 0.5) * t, (float(v.y) + 1.0) * t)
+		var heat := 1.0 if v.on else clampf(1.0 - float(v.t) / 0.6, 0.0, 1.0)
+		draw_rect(Rect2(base + Vector2(-14, -2), Vector2(28, 7)), Color(0.22, 0.12, 0.1).lerp(Color(1, 0.25, 0.06), heat))
+	for p in stage.players:
+		if is_instance_valid(p) and float(p.soak) > 0.05 and not p.out:
+			var left := 1.0 - clampf(float(p.soak) / stage.SOAK_MAX, 0.0, 1.0)
+			var bar := Rect2(p.global_position + Vector2(-16, -76), Vector2(32, 5))
+			draw_rect(bar, Color(0, 0, 0, 0.7))
+			draw_rect(Rect2(bar.position, Vector2(32.0 * left, 5)), Color(0.4, 0.85, 1) if left > 0.35 else Color(1, 0.35, 0.25))
 
 func _draw_telegraph() -> void:
 	var boss = stage.boss

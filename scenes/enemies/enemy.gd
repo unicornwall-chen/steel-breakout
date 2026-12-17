@@ -1,6 +1,8 @@
 extends Node2D
 
 const ROW := {"trooper": 0, "sniper": 1, "turret": 2, "drone": 3, "elite": 4}
+## Trigger ranges in px. The view is 640 wide, so only the sniper (laser sight) fires from off-screen.
+const RANGE := {"trooper": 360.0, "sniper": 460.0, "turret": 380.0, "drone": 360.0, "elite": 380.0}
 const BASE_HP := {"trooper": 4.0, "sniper": 3.0, "turret": 10.0, "drone": 2.0, "elite": 16.0}
 
 var kind := "trooper"
@@ -153,19 +155,19 @@ func host_tick(stage, delta: float, players: Array) -> void:
 	match kind:
 		"trooper":
 			if dist > 150.0:
-				global_position.x += facing * 42.0 * delta
+				_walk(stage, 42.0 * delta)
 			global_position.y = home.y
-			if fire <= 0.0 and dist < 420.0:
+			if fire <= 0.0 and dist < RANGE.trooper:
 				fire = 1.15 / rate
 				kick = 1.0
 				_shot(stage, target, 240.0, 1.0)
 		"sniper":
-			if fire <= 0.0 and dist < 640.0:
+			if fire <= 0.0 and dist < RANGE.sniper:
 				fire = 2.1 / rate
 				kick = 1.0
 				_shot(stage, target, 460.0, 1.4)
 		"turret":
-			if fire <= 0.0 and dist < 520.0:
+			if fire <= 0.0 and dist < RANGE.turret:
 				fire = 1.45 / rate
 				kick = 1.0
 				var aim := _aim(target)
@@ -177,14 +179,14 @@ func host_tick(stage, delta: float, players: Array) -> void:
 			fly += delta
 			global_position.x += facing * 70.0 * delta
 			global_position.y = home.y + sin(fly * 2.2) * 18.0
-			if fire <= 0.0 and dist < 480.0:
+			if fire <= 0.0 and dist < RANGE.drone:
 				fire = 1.3 / rate
 				_shot(stage, target, 200.0, 1.0)
 		"elite":
 			if dist > 120.0:
-				global_position.x += facing * 36.0 * delta
+				_walk(stage, 36.0 * delta)
 			global_position.y = home.y
-			if fire <= 0.0 and dist < 460.0:
+			if fire <= 0.0 and dist < RANGE.elite:
 				fire = 0.85 / rate
 				kick = 1.0
 				var aim2 := _aim(target)
@@ -195,9 +197,17 @@ func host_tick(stage, delta: float, players: Array) -> void:
 	if kind != "drone":
 		global_position.y = home.y
 
+## Step towards the target, but not off a ledge or into a wall.
+func _walk(stage, step: float) -> void:
+	var next := global_position + Vector2(facing * step, 0)
+	var front := next + Vector2(facing * 10.0, 0)
+	if stage.has_ground(front) and not stage.is_solid(front + Vector2(0, -16)):
+		global_position = next
+
 func _nearest(players: Array):
 	var best = null
-	var best_d := 99999.0
+	# Squared distance: the old 99999 cap meant nobody further than 316 px was ever seen.
+	var best_d := 1.0e12
 	for p in players:
 		if p == null or p.out or p.armor_tier >= 3:
 			continue
@@ -286,7 +296,7 @@ func _aaa_tick(delta: float) -> void:
 				if target:
 					aim = _aim(target)
 			laser.add_point(from)
-			laser.add_point(from + aim * 260.0)
+			laser.add_point(from + aim * float(RANGE.sniper))
 			laser.default_color = Color(1, 0.18, 0.12, 0.45 + sin(clock * 18.0) * 0.15)
 	sprite.flip_h = facing > 0
 	if flash_mat:

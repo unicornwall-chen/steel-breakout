@@ -53,7 +53,7 @@ func _ensure_canon(file: String, w: WeaponData) -> void:
 			w.code = "H"
 			w.display_name = "追蹤微型飛彈"
 			w.rate = 3.0
-			w.damage = 0.8
+			w.damage = 2.0
 			w.pellets = 1
 			w.spread = 0.0
 			w.speed = 540.0

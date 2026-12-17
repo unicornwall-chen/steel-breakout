@@ -17,10 +17,10 @@ func tick(p, delta: float) -> String:
 	if p.want_drop():
 		p.begin_drop()
 		return "fall"
-	if p.consume_jump():
+	if p.can_stand() and p.consume_jump():
 		p.begin_jump()
 		return "jump"
-	if not p.crouch_want or not p.is_on_floor():
+	if not p.is_on_floor() or (not p.crouch_want and p.can_stand()):
 		return "idle" if p.is_on_floor() else "fall"
 	p.apply_motion(p.move_x * 0.45, delta, 1.0)
 	p.anim = "crouch"

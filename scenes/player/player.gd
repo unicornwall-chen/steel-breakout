@@ -64,6 +64,8 @@ var land_squash := 0.0
 var flash_t := 0.0
 var bob_t := 0.0
 var run_step := 0
+var belt := 0.0
+var soak := 0.0
 var flash_mat: ShaderMaterial
 var hero_s := 0.11
 var hero_chest := Vector2(150, 220)
@@ -244,9 +246,6 @@ func common(delta: float) -> String:
 		if nxt == "downed":
 			down_t = 0.0
 		return nxt
-	if stage and stage.locked and state_name != "downed" and state_name != "dead":
-		move_x = 0.0
-		return ""
 	dash_cd = maxf(0.0, dash_cd - delta)
 	invuln = maxf(0.0, invuln - delta)
 	if drop_t > 0.0:
@@ -278,6 +277,20 @@ func common(delta: float) -> String:
 	if InputConfig.held("revive") and stage:
 		stage.request_revive(self)
 	return ""
+
+## Stand still during dialogue: no input, only gravity.
+func held_still() -> bool:
+	return stage != null and stage.locked and pending == "" and state_name != "downed" and state_name != "dead"
+
+func hold(delta: float) -> void:
+	weapon.tick(delta)
+	move_x = 0.0
+	belt = 0.0
+	jump_buf = 0.0
+	velocity.x = 0.0
+	velocity.y = minf(velocity.y + GRAVITY * delta, 680.0)
+	move_and_slide()
+	anim = "crouch" if crouched else ("idle" if is_on_floor() else "fall")
 
 func want_dash() -> bool:
 	if not InputConfig.pressed("dash"):
@@ -323,8 +336,12 @@ func begin_dash() -> void:
 		air_dash = false
 	AudioManager.play_sfx("sfx_dash")
 	velocity = dash_dir * DASH_SPEED
+	belt = 0.0
 
 func apply_motion(dir_x: float, delta: float, grip: float) -> void:
+	# The belt is an offset on top of the player's own speed; take last frame's back out first.
+	velocity.x -= belt
+	belt = 0.0
 	var target := dir_x * RUN_SPEED
 	var acc := (2800.0 if is_on_floor() else 2200.0) * grip
 	velocity.x = move_toward(velocity.x, target, acc * delta)
@@ -332,7 +349,8 @@ func apply_motion(dir_x: float, delta: float, grip: float) -> void:
 		velocity.y += GRAVITY * delta
 		velocity.y = minf(velocity.y, 680.0)
 	if stage:
-		velocity.x += stage.conveyor_at(global_position)
+		belt = stage.conveyor_at(global_position)
+		velocity.x += belt
 	if iframes > 0.0:
 		iframes = maxf(0.0, iframes - delta)
 	move_and_slide()
@@ -367,8 +385,21 @@ func muzzle() -> Vector2:
 		return body.global_position + local.rotated(body.rotation)
 	return global_position + Vector2(0, -22) + aim * 26.0
 
+## Room for the standing box? Only solid tiles and bars count, not one-way decks.
+func can_stand() -> bool:
+	var box := RectangleShape2D.new()
+	box.size = Vector2(15, 33)
+	var q := PhysicsShapeQueryParameters2D.new()
+	q.shape = box
+	q.transform = Transform2D(0.0, global_position + Vector2(0, -17.5))
+	q.collision_mask = 1
+	q.exclude = [get_rid()]
+	return get_world_2d().direct_space_state.intersect_shape(q, 1).is_empty()
+
 func set_crouched(on: bool) -> void:
 	if crouched == on or shape == null:
+		return
+	if not on and not can_stand():
 		return
 	crouched = on
 	if on:
@@ -426,6 +457,9 @@ func apply_event(tier: int, ev: String) -> void:
 func respawn_at(where: Vector2) -> void:
 	global_position = where
 	velocity = Vector2.ZERO
+	belt = 0.0
+	soak = 0.0
+	set_crouched(false)
 	out = false
 	armor.restore()
 	armor_tier = 0

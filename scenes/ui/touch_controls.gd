@@ -10,6 +10,11 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	process_mode = Node.PROCESS_MODE_INHERIT
+	# This node sleeps while paused and would miss the finger lifting, so let go now.
+	GameManager.mode_changed.connect(func(mode: String):
+		if mode != "play":
+			_clear()
+	)
 
 func _want() -> bool:
 	if GameManager.mode != "play":
@@ -31,6 +36,8 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _clear() -> void:
+	stick_pointer = -999
+	held.clear()
 	InputConfig.stick = Vector2.ZERO
 	InputConfig.touch_shoot = false
 	InputConfig.touch_jump = false
@@ -65,20 +72,28 @@ func _layout() -> Dictionary:
 	var u := s.y / 360.0
 	var right := s.x - maxf(safe.z, 18)
 	var cy := s.y * 0.58
-	return {
+	var lay := {
 		"shoot": Rect2(right - 96 * u, cy - 34 * u, 86 * u, 86 * u),
 		"jump": Rect2(right - 176 * u, cy - 86 * u, 66 * u, 66 * u),
 		"dash": Rect2(right - 176 * u, cy + 18 * u, 66 * u, 66 * u),
 		"lock": Rect2(right - 96 * u, cy - 108 * u, 64 * u, 46 * u),
 		"switch": Rect2(right - 250 * u, cy - 8 * u, 64 * u, 46 * u),
-		"revive": Rect2(right - 250 * u, cy + 48 * u, 64 * u, 46 * u),
+		"pause": Rect2(right - 46 * u, 56 * u, 46 * u, 34 * u),
 	}
+	if GameManager.chars.size() > 1:
+		lay["revive"] = Rect2(right - 250 * u, cy + 48 * u, 64 * u, 46 * u)
+	return lay
 
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 	for d in get_tree().get_nodes_in_group("dialogue"):
 		if d.visible:
+			# Still let go of whatever was held when the conversation opened.
+			if event is InputEventScreenTouch and not event.pressed:
+				_pointer(event.position, false, event.index)
+			elif event is InputEventMouseButton and not event.pressed:
+				_pointer(event.position, false, -1)
 			return
 	if event is InputEventScreenTouch:
 		_pointer(event.position, event.pressed, event.index)
@@ -148,6 +163,9 @@ func _set_button(name: String, down: bool) -> void:
 				InputConfig.pulse_switch = true
 		"revive":
 			InputConfig.touch_revive = down
+		"pause":
+			if down:
+				InputConfig.pulse_pause = true
 
 func _draw() -> void:
 	if not visible:
@@ -163,7 +181,7 @@ func _draw() -> void:
 	draw_arc(origin, 58 * u, 0, TAU, 32, Color(1, 1, 1, 0.18), 2.0)
 	var knob := origin + InputConfig.stick * 58.0 * u
 	draw_circle(knob, 22 * u, Color(0.85, 0.7, 0.4, 0.35))
-	var names := {"shoot": "射擊", "jump": "跳躍", "dash": "推進", "lock": "鎖定", "switch": "切換", "revive": "救援"}
+	var names := {"shoot": "射擊", "jump": "跳躍", "dash": "推進", "lock": "鎖定", "switch": "切換", "revive": "救援", "pause": "暫停"}
 	var lay: Dictionary = _layout()
 	for k in lay.keys():
 		var r: Rect2 = lay[k]

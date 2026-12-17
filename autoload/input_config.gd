@@ -15,10 +15,18 @@ var pulse_confirm := false
 func _enter_tree() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 100
+	process_physics_priority = 100
 	_bind()
 
 func _process(_delta: float) -> void:
 	end_frame()
+
+## Touch pulses live until one physics step has read them. Clearing them per drawn frame
+## lost taps above 60 fps and fired them twice below it.
+func _physics_process(_delta: float) -> void:
+	pulse_jump = false
+	pulse_dash = false
+	pulse_switch = false
 
 func _bind() -> void:
 	_key("move_left", KEY_A)
@@ -34,7 +42,7 @@ func _bind() -> void:
 	_key("shoot", KEY_J)
 	_key("lock_aim", KEY_SHIFT)
 	_key("dash", KEY_L)
-	_key("dash", KEY_CTRL)
+	# No Ctrl here: Ctrl+W closes the browser tab while running and aiming up.
 	_key("switch_weapon", KEY_I)
 	_key("switch_weapon", KEY_Q)
 	_key("revive", KEY_E)
@@ -130,8 +138,5 @@ func held(action: String) -> bool:
 	return false
 
 func end_frame() -> void:
-	pulse_jump = false
-	pulse_dash = false
-	pulse_switch = false
 	pulse_pause = false
 	pulse_confirm = false

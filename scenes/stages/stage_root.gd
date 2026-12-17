@@ -4,6 +4,8 @@ extends Node2D
 
 const TILE := 32.0
 const EYE_Y := 308.0
+## Seconds a player can stay under water before the armour takes a hit.
+const SOAK_MAX := 2.0
 
 var info: Dictionary = {}
 var map_w := 16
@@ -90,6 +92,7 @@ func _ready() -> void:
 	_tileset()
 	_paint()
 	_backdrop()
+	_stage_props()
 	_actors()
 	_camera()
 	AudioManager.play_music(str(info.music))
@@ -227,8 +230,7 @@ func _paint() -> void:
 					terrain.set_cell(cell, 0, Vector2i(13, 0))
 					gates.append(cell)
 				"M":
-					terrain.set_cell(cell, 0, Vector2i(13, 0))
-					timed.append({"cell": cell, "shut": false, "t": 0.0})
+					timed.append({"cell": cell, "shut": false, "t": 0.0, "rest": 0.0})
 				"=":
 					oneway.set_cell(cell, 0, Vector2i(5, 0))
 				"f":
@@ -361,7 +363,7 @@ func _cycle_code(x: int) -> String:
 	return codes[absi(x) % codes.size()]
 
 func _add_item(kind: String, code: String, pos: Vector2) -> void:
-	items.append({"id": next_item, "kind": kind, "code": code, "pos": pos, "bob": randf() * TAU})
+	items.append({"id": next_item, "kind": kind, "code": code, "pos": pos, "bob": randf() * TAU, "hold": kind == "wpn"})
 	next_item += 1
 
 func _backdrop_aaa(far_path: String) -> void:
@@ -498,6 +500,9 @@ func _backdrop() -> void:
 		spr.position = Vector2(0, -40)
 		p.add_child(spr)
 		root.add_child(p)
+
+## Gameplay props that belong to a stage whichever backdrop it uses.
+func _stage_props() -> void:
 	if stage_id == 6:
 		water_node = Polygon2D.new()
 		water_node.color = Color(0.12, 0.38, 0.52, 0.42)
@@ -519,6 +524,10 @@ func _backdrop() -> void:
 		spr.color = Color(0.35, 0.32, 0.28)
 		spr.size = rect.size
 		elev.add_child(spr)
+		var lip := ColorRect.new()
+		lip.color = Color(1, 0.72, 0.22)
+		lip.size = Vector2(rect.size.x, 2)
+		elev.add_child(lip)
 		hazards.add_child(elev)
 
 func _actors() -> void:
@@ -542,6 +551,8 @@ func _actors() -> void:
 	if vertical and not players.is_empty():
 		start_scroll = players[0].global_position.y - 20.0
 		scroll_y = start_scroll
+		if elev:
+			elev.global_position = Vector2(TILE, _lift_y())
 
 func _camera() -> void:
 	cam.make_current()
@@ -624,6 +635,11 @@ func _physics_process(delta: float) -> void:
 		hitstop = maxf(0.0, hitstop - 1.0 / 60.0)
 		if not NetworkManager.in_room:
 			delta *= 0.22
+	if _frozen():
+		_follow_camera(delta)
+		if hud:
+			hud.refresh(self)
+		return
 	clock += delta
 	_shots(delta)
 	if NetworkManager.is_host():
@@ -631,16 +647,17 @@ func _physics_process(delta: float) -> void:
 	_movers()
 	_local_hazards(delta)
 	if vertical and not boss_started:
-		scroll_y = start_scroll - clock * 36.0
 		var arena_y := 14.0 * TILE
-		if scroll_y < arena_y + 40.0:
-			scroll_y = arena_y + 40.0
-			_start_boss(false)
+		scroll_y = maxf(scroll_y - 36.0 * delta, arena_y + 40.0)
 		if elev:
-			elev.global_position = Vector2(TILE, scroll_y + _view().y * 0.5 - 28.0)
+			elev.global_position = Vector2(TILE, _lift_y())
 	_follow_camera(delta)
 	if hud:
 		hud.refresh(self)
+
+## Solo play stops the world while a conversation is open.
+func _frozen() -> bool:
+	return locked and not NetworkManager.in_room
 
 func _host(delta: float) -> void:
 	_players_host(delta)
@@ -719,12 +736,23 @@ func _finish_death(p, pit: bool) -> void:
 		p.respawn_timer = -1.0
 
 func _respawn(p) -> void:
-	rpc("rpc_respawn", int(p.peer_id), checkpoint)
+	rpc("rpc_respawn", int(p.peer_id), _respawn_point())
+
+## Stage 5 keeps scrolling, so the last checkpoint may already be below the view: use the lift.
+func _respawn_point() -> Vector2:
+	if vertical and not boss_started:
+		var lift := _lift_y()
+		if lift < checkpoint.y:
+			return Vector2(map_w * TILE * 0.5, lift - 2.0)
+	return checkpoint
+
+func _lift_y() -> float:
+	return scroll_y + _view().y * 0.5 - 28.0
 
 func _wipe() -> void:
 	if GameManager.spend_revive():
 		for p in players:
-			rpc("rpc_respawn", int(p.peer_id), checkpoint)
+			rpc("rpc_respawn", int(p.peer_id), _respawn_point())
 	elif not finished:
 		finished = true
 		GameManager.on_game_over()
@@ -745,7 +773,8 @@ func _trigger_boss(p) -> void:
 		if at >= 0:
 			var pos := Vector2((at + 0.5) * TILE, (y + 1) * TILE)
 			if vertical:
-				if p.global_position.distance_to(pos) < 64.0:
+				# Anyone standing on the arena floor starts the fight.
+				if p.global_position.y <= pos.y + 2.0 and p.is_on_floor():
 					_start_boss(false)
 			elif p.global_position.x > pos.x - 8.0:
 				_start_boss(false)
@@ -756,6 +785,10 @@ func _start_boss(skip_line: bool) -> void:
 		return
 	boss_started = true
 	cam_lock = true
+	if vertical:
+		for c in checkpoints:
+			if str(c.id) == "3":
+				checkpoint = c.pos
 	var where := _boss_anchor()
 	boss = preload("res://scenes/bosses/boss.gd").new()
 	entities.add_child(boss)
@@ -779,7 +812,7 @@ func _start_boss(skip_line: bool) -> void:
 func _boss_anchor() -> Vector2:
 	if vertical:
 		return Vector2(map_w * TILE * 0.55, 14.0 * TILE)
-	return Vector2((map_w - 10) * TILE, 13.0 * TILE)
+	return Vector2((map_w - StageMaps.tail(stage_id) - 10) * TILE, 13.0 * TILE)
 
 func _boss_line() -> void:
 	locked = true
@@ -818,25 +851,27 @@ func _clear_stage() -> void:
 func _open_seal() -> void:
 	if not have_exit:
 		return
-	var qx := int(exit_at.x / TILE)
-	for x in range(qx - 14, qx):
-		for y in range(10, 13):
-			terrain.erase_cell(Vector2i(x, y))
+	# The arena's right wall (2 tiles) and the corridor's left wall (2 tiles).
+	var seam := map_w - StageMaps.tail(stage_id)
+	var packed := PackedInt32Array()
+	for x in range(seam - 2, seam + 2):
+		for y in range(9, 13):
+			packed.append(x)
+			packed.append(y)
+	rpc("rpc_clear", packed)
 
 func _escape(delta: float) -> void:
 	if escape_t < 0.0 or finished:
 		return
 	escape_t -= delta
-	GameManager.stage_time = GameManager.stage_time
 	if escape_t <= 0.0:
-		for p in players:
-			if p.out:
-				continue
-			rpc("rpc_player_event", int(p.peer_id), 1, "break")
-			if p.armor_tier == 0:
-				p.armor_tier = 1
+		escape_t = 0.0
+		finished = true
+		AudioManager.play_sfx("sfx_explosion_boss")
+		GameManager.on_game_over()
+		return
 	for p in players:
-		if have_exit and p.global_position.distance_to(exit_at) < 28.0:
+		if have_exit and not p.out and p.global_position.distance_to(exit_at) < 28.0:
 			_clear_stage()
 			return
 
@@ -988,7 +1023,8 @@ func _shot_hit_enemy(s) -> bool:
 			if not bool(s.pierce):
 				return true
 			continue
-		var killed: bool = e.hurt(float(s.dmg) + float(s.splash) * 0.25)
+		# splash is a radius in pixels, not bonus damage; _boom() handles the area.
+		var killed: bool = e.hurt(float(s.dmg))
 		hit_any = true
 		var at := Vector2(e.global_position) + Vector2(0, aim_h)
 		if str(s.get("style", "")) == "l":
@@ -996,20 +1032,23 @@ func _shot_hit_enemy(s) -> bool:
 		else:
 			_sparks(at, Vector2(s.vel), Color(1, 0.78, 0.42), 5)
 		if killed:
-			GameManager.note_kill()
-			var heavy := str(e.kind) == "turret" or str(e.kind) == "elite"
-			vfx_burst(at, Color(1, 0.55, 0.22), heavy)
-			if heavy:
-				_punch(Vector2(s.vel), 0.42)
-				AudioManager.play_sfx("sfx_explosion_big", randf_range(0.92, 1.05))
-			else:
-				AudioManager.play_sfx("sfx_explosion_small", randf_range(0.96, 1.08))
-			if e.elite:
-				_add_item("armor", "+", e.global_position)
-				rpc("rpc_item", "armor", "+", e.global_position, next_item - 1)
+			_enemy_down(e, at, Vector2(s.vel))
 		if not bool(s.pierce):
 			return true
 	return hit_any and not bool(s.pierce)
+
+func _enemy_down(e, at: Vector2, push: Vector2) -> void:
+	GameManager.note_kill()
+	var heavy := str(e.kind) == "turret" or str(e.kind) == "elite"
+	vfx_burst(at, Color(1, 0.55, 0.22), heavy)
+	if heavy:
+		_punch(push, 0.42)
+		AudioManager.play_sfx("sfx_explosion_big", randf_range(0.92, 1.05))
+	else:
+		AudioManager.play_sfx("sfx_explosion_small", randf_range(0.96, 1.08))
+	if e.elite:
+		_add_item("armor", "+", e.global_position)
+		rpc("rpc_item", "armor", "+", e.global_position, next_item - 1)
 
 func _shot_hit_boss(s) -> bool:
 	if boss == null or boss.dead or not boss_started:
@@ -1019,6 +1058,7 @@ func _shot_hit_boss(s) -> bool:
 		return boss.hurt_point(local, 0.0, 0.0)
 	var hit: bool = boss.hurt_point(local, float(s.dmg), float(s.splash))
 	if hit:
+		s.boss_hit = true
 		AudioManager.play_sfx("sfx_hit_metal", randf_range(0.92, 1.08))
 		if str(s.get("style", "")) == "l":
 			_plasma(Vector2(s.pos))
@@ -1034,12 +1074,27 @@ func _boom(s) -> void:
 	if float(s.splash) > 0.0:
 		vfx_burst(s.pos, s.tint)
 		AudioManager.play_sfx("sfx_splash", 1.1)
-		if bool(s.from_player) and boss:
-			boss.hurt_point(boss.to_local(Vector2(s.pos)), float(s.dmg) * 0.5, float(s.splash))
+		if not bool(s.from_player) or not NetworkManager.is_host():
+			return
+		var half := float(s.dmg) * 0.5
+		for e in enemies:
+			if not is_instance_valid(e) or e.dead or s.hit.has(e.get_instance_id()):
+				continue
+			var at: Vector2 = e.global_position + Vector2(0, -22)
+			if at.distance_to(Vector2(s.pos)) < float(s.splash) + 14.0 and e.hurt(half):
+				_enemy_down(e, at, Vector2(s.vel))
+		if boss and not bool(s.get("boss_hit", false)):
+			boss.hurt_point(boss.to_local(Vector2(s.pos)), half, float(s.splash))
 
 func _pickups() -> void:
 	var gone: Array = []
-	for item in items:
+	# _take() can append a swapped-out weapon to items, so walk a copy.
+	for item in items.duplicate():
+		if bool(item.get("hold", false)):
+			# A dropped weapon stays inert until everyone has stepped away from it.
+			if not _anyone_near(item.pos, 44.0):
+				item.hold = false
+			continue
 		for p in players:
 			if p.out or p.armor_tier >= 3:
 				continue
@@ -1050,6 +1105,12 @@ func _pickups() -> void:
 	for item in gone:
 		items.erase(item)
 		rpc("rpc_item_gone", int(item.id))
+
+func _anyone_near(at: Vector2, radius: float) -> bool:
+	for p in players:
+		if is_instance_valid(p) and not p.out and p.global_position.distance_to(at) < radius:
+			return true
+	return false
 
 func _take(p, item) -> void:
 	AudioManager.play_sfx("sfx_pickup")
@@ -1136,11 +1197,14 @@ func _hazards_host(delta: float) -> void:
 	if stage_id == 6:
 		water_y = 430.0 + sin(clock * 0.7) * 78.0
 		for p in players:
-			if p.global_position.y > water_y + 6.0:
-				if int(clock * 4.0) % 4 == 0:
-					_hurt_player(p)
+			if p.out or p.global_position.y <= water_y + 6.0:
+				p.soak = maxf(0.0, p.soak - delta * 3.0)
+				continue
+			p.soak += delta
+			if p.soak >= SOAK_MAX:
+				p.soak = 0.0
+				_hurt_player(p)
 	if stage_id == 7:
-		elec_hot = int(clock / 1.1) % 2 == 0
 		for s in switches:
 			for p in players:
 				var key := str(p.peer_id)
@@ -1162,12 +1226,17 @@ func _hazards_host(delta: float) -> void:
 			if door.t > 8.0:
 				door.shut = false
 				door.t = 0.0
-				terrain.set_cell(door.cell, 0, Vector2i(13, 0))
+				door.rest = 4.0
+				terrain.erase_cell(door.cell)
+			continue
+		door.rest = maxf(0.0, float(door.rest) - delta)
+		if float(door.rest) > 0.0:
 			continue
 		for p in players:
-			if p.global_position.x > float(door.cell.x) * TILE + 48.0:
+			if p.global_position.x > float(door.cell.x) * TILE + 80.0:
 				door.shut = true
 				terrain.set_cell(door.cell, 0, Vector2i(13, 0))
+				break
 
 func _bridge_host() -> void:
 	for p in players:
@@ -1236,6 +1305,8 @@ func _local_hazards(delta: float) -> void:
 			shake = maxf(shake, 0.15)
 
 func _movers() -> void:
+	if stage_id == 7:
+		elec_hot = int(clock / 1.1) % 2 == 0
 	for m in movers:
 		var body: Node2D = m.body
 		if not is_instance_valid(body):
@@ -1323,8 +1394,6 @@ func _process(delta: float) -> void:
 	queue_redraw()
 	if fx_node:
 		fx_node.queue_redraw()
-	if InputConfig.pressed("pause") and GameManager.mode == "play" and not locked:
-		GameManager.go("pause")
 	hurt_flash = maxf(0.0, hurt_flash - delta * 1.5)
 	if GameManager.demo_telegraph and boss and boss_started and clock > 0.35:
 		var bucket := int(clock / 0.9)
@@ -1404,6 +1473,13 @@ func conveyor_at(world: Vector2) -> float:
 		if conveyors.has(c):
 			return float(conveyors[c])
 	return 0.0
+
+func has_ground(world: Vector2) -> bool:
+	var cell := terrain.local_to_map(world + Vector2(0, 4))
+	return terrain.get_cell_source_id(cell) != -1 or oneway.get_cell_source_id(cell) != -1
+
+func is_solid(world: Vector2) -> bool:
+	return terrain.get_cell_source_id(terrain.local_to_map(world)) != -1
 
 func is_one_way(world: Vector2) -> bool:
 	var cell := oneway.local_to_map(world)

@@ -4,6 +4,9 @@ signal status_changed(text: String)
 signal lobby_changed
 signal net_notice(text: String)
 
+## Co-op is hidden until boss, stage-clear and disconnect syncing work. Set true to bring the menus back.
+const ENABLED := false
+
 const BROKERS := [
 	"wss://broker.hivemq.com:8884/mqtt",
 	"wss://broker.emqx.io:8084/mqtt",

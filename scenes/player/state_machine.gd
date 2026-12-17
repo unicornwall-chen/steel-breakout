@@ -41,6 +41,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if current == null:
 		return
+	if player.held_still():
+		player.hold(delta)
+		return
 	var nxt: String = current.tick(player, delta)
 	if nxt != "":
 		change(nxt)

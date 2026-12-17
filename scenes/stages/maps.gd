@@ -2,6 +2,7 @@ extends RefCounted
 class_name StageMaps
 
 const H := 16
+const TAIL_THRONE := 72
 
 static func build(id: int) -> PackedStringArray:
 	match id:
@@ -27,6 +28,10 @@ static func build(id: int) -> PackedStringArray:
 			return _throne()
 		_:
 			return _h(180, _beats_outpost())
+
+## Columns that sit behind the boss arena (stage 10's escape corridor).
+static func tail(id: int) -> int:
+	return TAIL_THRONE if id == 10 else 0
 
 static func _blank(w: int, h: int) -> Array:
 	var rows: Array = []
@@ -147,7 +152,7 @@ static func _vertical() -> PackedStringArray:
 			_put(rows, 15, y - 1, "D" if i % 3 == 0 else "R")
 		if i % 4 == 3:
 			_put(rows, 10, y - 1, "T")
-	_put(rows, 6, 40, "2")
+	_put(rows, 6, 45, "2")
 	_put(rows, 16, 28, "E")
 	_put(rows, 5, 22, "C")
 	# top arena
@@ -157,6 +162,10 @@ static func _vertical() -> PackedStringArray:
 		_put(rows, w - 1, y, "#")
 	_fill(rows, 1, 0, w - 2, 2, "#")
 	_fill(rows, 1, 14, w - 2, 2, "#")
+	# Way in: a one-way floor over the last platform, and a step up from the lift.
+	_fill(rows, 9, 14, 11, 1, "=")
+	_fill(rows, 9, 15, 11, 1, ".")
+	_fill(rows, 6, 18, 6, 1, "=")
 	_put(rows, 4, 13, "3")
 	_put(rows, 6, 13, "X")
 	_put(rows, 3, 12, "K")
@@ -405,7 +414,7 @@ static func _beats_ring() -> Array:
 
 static func _throne() -> PackedStringArray:
 	var rows_p := _h(190, _beats_throne(), 36)
-	var extra := 72
+	var extra := TAIL_THRONE
 	var out := PackedStringArray()
 	for y in rows_p.size():
 		var add := ".".repeat(extra)

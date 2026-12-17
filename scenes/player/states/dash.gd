@@ -13,6 +13,7 @@ func tick(p, delta: float) -> String:
 	if p.stage:
 		conv = p.stage.conveyor_at(p.global_position)
 	p.velocity.x += conv
+	p.belt = conv
 	p.move_and_slide()
 	p.anim = "dash"
 	p.spawn_afterimage()

@@ -34,8 +34,14 @@ func _apply_font() -> void:
 func _process(_delta: float) -> void:
 	if status_label:
 		status_label.text = NetworkManager.status
-	if InputConfig.pressed("pause") and GameManager.mode == "pause":
-		GameManager.go("play")
+	# One place decides both directions, so a single press can't resume and pause again.
+	if InputConfig.pressed("pause"):
+		if GameManager.mode == "pause":
+			GameManager.go("play")
+		elif GameManager.mode == "play":
+			var st = get_tree().get_first_node_in_group("stage_root")
+			if st != null and not st.locked and not st.finished:
+				GameManager.go("pause")
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey:
@@ -146,7 +152,8 @@ func _title_screen() -> void:
 	if GameManager.notice != "":
 		_label(box, GameManager.notice, 16, Color(1, 0.7, 0.45))
 	_button(box, "單人出擊", func(): GameManager.go("difficulty"))
-	_button(box, "多人連線", func(): GameManager.go("lobby"))
+	if NetworkManager.ENABLED:
+		_button(box, "多人連線", func(): GameManager.go("lobby"))
 	_button(box, "關卡選擇", func(): GameManager.go("stages"))
 	_button(box, "操作說明", func(): GameManager.go("help"))
 	_button(box, "設定", func(): GameManager.go("settings"))
@@ -165,8 +172,14 @@ func _difficulty(box: Control) -> void:
 			GameManager.difficulty = n
 			GameManager.go("character")
 		)
-		_label(col, str(d.blurb), 12, LINE)
+		_label(col, _solo_text(str(d.blurb)), 12, LINE)
 	_button(col, "返回", func(): GameManager.go("title"))
+
+## Drop the co-op wording while co-op is hidden.
+func _solo_text(text: String) -> String:
+	if NetworkManager.ENABLED:
+		return text
+	return text.replace("可隊友救援。", "").replace("沒有共用續關，只能隊友救援。", "沒有續關。").replace("共用續關", "續關")
 
 func _character(box: Control) -> void:
 	box.visible = false
@@ -425,13 +438,17 @@ func _help(box: Control) -> void:
 		"跳躍　K、空白鍵、手把 A　　按住下方再跳可落下薄平台",
 		"射擊　J 按住連射、手把 X / RT",
 		"鎖定瞄準　按住 Shift 或 L1，人停住並八向瞄準",
-		"戰術推進　L、Ctrl、手把 B / R1　　1.5 秒冷卻，開場短暫無敵",
+		"戰術推進　L、手把 B / R1　　1.5 秒冷卻，開場短暫無敵",
 		"切換武器　I、Q、手把 Y",
 		"救援隊友　靠近後按住 E、F 約 2 秒",
-		"暫停　Esc、P、手把 Start",
+		"暫停　Esc、P、手把 Start、手機右上角暫停鍵",
 		"手機請橫向。左側搖桿，右側射擊、跳躍、推進、鎖定、切換、救援。",
 	]
 	for line in lines:
+		if not NetworkManager.ENABLED:
+			if line.begins_with("救援隊友"):
+				continue
+			line = line.replace("、救援。", "。")
 		_label(col, line, 13, PAPER)
 	_button(col, "返回", func(): GameManager.go("title"))
 
