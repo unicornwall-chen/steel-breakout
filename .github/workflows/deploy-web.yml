@@ -64,6 +64,9 @@ jobs:
           test -f build/web/index.html
           touch build/web/.nojekyll
           cp export/peerjs.min.js export/net.js export/manifest.webmanifest assets/ui/icon_144.png assets/ui/icon_512.png build/web/
+          # Phones keep old game files for a while: give every release its own address.
+          sed -i "s/\"executable\":\"index\"/\"executable\":\"index\",\"mainPack\":\"index.pck?v=${GITHUB_SHA::8}\"/; s/src=\"net.js\"/src=\"net.js?v=${GITHUB_SHA::8}\"/" build/web/index.html
+          grep -q "index.pck?v=" build/web/index.html
           ls -la build/web
 
       - name: 上傳網頁檔案

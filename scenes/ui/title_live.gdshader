@@ -43,37 +43,37 @@ void fragment() {
 	vec4 m = texture(fx_mask, uv);
 
 	// Smoke and clouds drift: shift the picture by slow, rising noise.
-	vec2 sw = vec2(fbm(px * 0.004 + vec2(t * 0.05, -t * 0.12)) - 0.5, fbm(px * 0.004 + vec2(4.0 - t * 0.04, 2.0 - t * 0.1)) - 0.5);
-	uv += sw * vec2(26.0, 18.0) / vec2(1920.0, 1080.0) * m.b;
+	vec2 sw = vec2(fbm(px * 0.004 + vec2(t * 0.12, -t * 0.25)) - 0.5, fbm(px * 0.004 + vec2(4.0 - t * 0.1, 2.0 - t * 0.22)) - 0.5);
+	uv += sw * vec2(60.0, 40.0) / vec2(1920.0, 1080.0) * m.b;
 	// Fire wobbles upward.
 	float lick = noise(vec2(px.x * 0.06, px.y * 0.05 + t * 3.2)) - 0.5;
-	uv += vec2(lick * 3.0, -abs(lick) * 5.0) / vec2(1920.0, 1080.0) * m.r;
+	uv += vec2(lick * 7.0, -abs(lick) * 12.0) / vec2(1920.0, 1080.0) * m.r;
 
 	vec3 c = texture(TEXTURE, uv).rgb;
 
 	// Thin moving smoke over the sky, a little darker and thicker near the chimneys.
-	float haze = fbm(px * vec2(0.003, 0.005) + vec2(t * 0.06, t * 0.09));
-	c = mix(c, vec3(0.13, 0.13, 0.14), smoothstep(0.45, 0.85, haze) * 0.35 * m.b);
+	float haze = fbm(px * vec2(0.003, 0.005) + vec2(-t * 0.18, t * 0.3));
+	c = mix(c, vec3(0.13, 0.13, 0.14), smoothstep(0.4, 0.8, haze) * 0.55 * m.b);
 
 	// Fire flicker.
 	float fl = 0.72 + 0.55 * noise(vec2(px.x * 0.015 + t * 4.0, px.y * 0.01 - t * 2.0)) + 0.2 * sin(t * 13.0 + px.x * 0.05);
-	c *= 1.0 + (fl - 0.9) * m.r * 1.1;
-	c += vec3(1.0, 0.42, 0.1) * m.r * max(fl - 1.0, 0.0) * 0.35;
+	c *= 1.0 + (fl - 0.9) * m.r * 2.0;
+	c += vec3(1.0, 0.42, 0.1) * m.r * max(fl - 0.95, 0.0) * 0.9;
 
 	// Core: a heartbeat of red light.
 	float beat = pow(0.5 + 0.5 * sin(t * 2.4), 3.0) + 0.6 * pow(max(sin(t * 2.4 - 0.9), 0.0), 8.0);
-	c *= 1.0 + m.g * (beat * 0.9 - 0.25);
+	c *= 1.0 + m.g * (beat * 1.4 - 0.45);
 	vec2 cd = (px - vec2(1182.0, 468.0)) / vec2(300.0, 360.0);
 	float halo = exp(-dot(cd, cd) * 2.4);
-	c += vec3(1.0, 0.18, 0.05) * halo * (0.04 + 0.16 * beat);
+	c += vec3(1.0, 0.18, 0.05) * halo * (0.03 + 0.3 * beat);
 	// Its light on the wet floor.
 	float floor_y = smoothstep(820.0, 1000.0, px.y) * exp(-pow((px.x - 1185.0) / 240.0, 2.0));
-	c += vec3(0.9, 0.15, 0.04) * floor_y * beat * 0.18;
+	c += vec3(0.9, 0.15, 0.04) * floor_y * beat * 0.3;
 
 	// Searchlights sweep side to side, out of step.
 	float dust = 0.65 + 0.35 * fbm(px * 0.012 + vec2(t * 0.3, -t * 0.2));
-	float a1 = radians(128.0) + sin(t * 0.45) * 0.42;
-	float a2 = radians(44.0) + sin(t * 0.38 + 1.7) * 0.42;
+	float a1 = radians(128.0) + sin(t * 0.6) * 0.5;
+	float a2 = radians(44.0) + sin(t * 0.52 + 1.7) * 0.5;
 	float b = beam(px, vec2(938.0, 454.0), a1, 0.06, 620.0) + beam(px, vec2(1526.0, 420.0), a2, 0.06, 620.0);
 	c += vec3(0.75, 0.82, 0.92) * b * dust * 0.55;
 	c += vec3(1.0, 0.98, 0.9) * (exp(-length(px - vec2(938.0, 454.0)) / 7.0) + exp(-length(px - vec2(1526.0, 420.0)) / 7.0)) * 0.9;
@@ -84,7 +84,7 @@ void fragment() {
 	float r = hash(cell);
 	vec2 spot = vec2(hash(cell + 3.1), hash(cell + 7.7));
 	spot.x += sin(t * 2.0 + r * 30.0) * 0.25;
-	float e = smoothstep(0.09, 0.0, length(fract(g) - spot)) * step(0.93, r) * smoothstep(520.0, 900.0, px.y);
+	float e = smoothstep(0.09, 0.0, length(fract(g) - spot)) * step(0.88, r) * smoothstep(520.0, 900.0, px.y);
 	c += vec3(1.0, 0.55, 0.2) * e * (0.5 + 0.5 * sin(t * 6.0 + r * 40.0));
 
 	COLOR = vec4(c, 1.0) * tint;
